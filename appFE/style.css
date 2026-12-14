@@ -174,6 +174,8 @@ label { font-weight: 500; font-size: 0.9rem; color: var(--muted); }
 }
 .btn:active:not(:disabled) { transform: translateY(0); }
 .btn:disabled { opacity: .55; }
+/* Bootstrap's disabled primary falls back to its own blue; keep the theme accent. */
+.btn-primary:disabled { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn-remove {
   color: var(--muted);
   padding: 0 8px;
@@ -421,7 +423,7 @@ select.form-control:focus-visible { outline: none; }
 @media (prefers-reduced-motion: reduce) {
   .wheel-pointer.is-spinning { animation: none; }
 }
-.wheel-names { resize: vertical; }
+.wheel-names { margin-top: 4px; }
 
 /* Coin flip */
 .coin-stage {
@@ -707,7 +709,6 @@ select.form-control:focus-visible { outline: none; }
 }
 
 /* Team splitter */
-.team-names { resize: vertical; }
 .team-count-group { margin-top: 14px; margin-bottom: 0; }
 .team-results {
   display: grid;
@@ -1617,8 +1618,6 @@ select.form-control:focus-visible { outline: none; }
   justify-content: space-between;
   margin-bottom: 14px;
 }
-.option-fields { display: flex; flex-direction: column; gap: 8px; }
-.option-fields .form-group { margin: 0; }
 
 .page-footer {
   text-align: center;
@@ -2031,4 +2030,453 @@ body.gd-presenting { overflow: hidden; }
   .gd-results.has-pick .gd-move-here { animation: none !important; }
   .gd-results.is-adjustable .gd-member, .gd-round-btn, .gd-present-card { transition: none; }
   .gd-member.is-picked { transform: none; }
+}
+
+/* ------------------------------------------------------------------ */
+/* Name list (wheel, team splitter, pickers) — click a row to take it  */
+/* out of the draw, click again to bring it back.                      */
+/* ------------------------------------------------------------------ */
+.name-list-items {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 252px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.name-item {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  transition: background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-base) var(--ease-standard),
+    opacity var(--dur-fast) var(--ease-standard);
+}
+.name-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 4px 6px 12px;
+  border: 0;
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-standard);
+}
+/* In = filled check dot; out = empty ring, struck-through name. */
+.name-mark {
+  flex: none;
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--accent);
+  transition: background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard), transform var(--dur-base) var(--ease-out-back);
+}
+.name-mark::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 6px;
+  height: 10px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+.name-item.is-out {
+  background: transparent;
+  border-style: dashed;
+}
+.name-item.is-out .name-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.name-item.is-out .name-mark {
+  background: transparent;
+  border-color: var(--muted);
+  transform: scale(0.85);
+}
+.name-item.is-out .name-mark::after { opacity: 0; }
+.name-delete {
+  flex: none;
+  width: 40px;
+  border: 0;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
+}
+.name-delete:hover { color: #ef4444; background: rgba(239, 68, 68, 0.08); }
+.name-toggle:focus,
+.name-delete:focus { outline: none; }
+.name-toggle:focus-visible,
+.name-delete:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .name-item:hover { border-color: var(--accent); }
+  .name-item.is-out:hover .name-text { color: var(--ink); }
+}
+.name-item.is-new { animation: name-in var(--dur-base) var(--ease-standard) both; }
+@keyframes name-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: none; }
+}
+/* The draw's winner glows in the list as well. */
+.name-item.is-picked {
+  border-color: var(--accent);
+  border-style: solid;
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 4px 14px rgba(79, 70, 229, 0.25);
+  animation: name-picked 0.6s var(--ease-out-back) both;
+}
+.name-item.is-picked .name-text { font-weight: 700; color: var(--accent-ink); }
+@keyframes name-picked {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(1.04); }
+  100% { transform: scale(1); }
+}
+.name-list.is-locked .name-item { opacity: 0.75; }
+.name-list.is-locked .name-toggle,
+.name-list.is-locked .name-delete { cursor: default; }
+.name-list-empty { margin: 0 0 10px; font-size: 0.9rem; }
+.name-add { display: flex; gap: 8px; }
+.name-add-input { flex: 1; min-width: 0; }
+.name-add-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.name-list-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin-top: 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.name-list-count { margin-right: auto; font-variant-numeric: tabular-nums; }
+.name-list-foot .btn-link {
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 2px 6px;
+  color: var(--muted);
+}
+.name-list-foot .btn-link:hover { color: var(--accent-ink); text-decoration: none; }
+.name-list-foot .name-list-clear.is-armed { color: #ef4444; font-weight: 700; }
+@media (max-width: 576px) {
+  .name-toggle { min-height: 44px; }
+  .name-delete { width: 44px; }
+  .name-add-label { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .name-item.is-new,
+  .name-item.is-picked { animation: none; }
+  .name-mark { transition: none; }
+}
+.option-list { margin-bottom: 4px; }
+
+/* ------------------------------------------------------------------ */
+/* Full-screen cards (card_expand.js) — an in-page overlay.            */
+/* ------------------------------------------------------------------ */
+.tool-card.is-expandable { position: relative; }
+.tool-card.is-expandable > h2 { padding-right: 44px; }
+.picker-section.is-expandable > .picker-head { padding-right: 40px; }
+.card-expand-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 3;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+}
+.card-expand-btn i { transition: transform var(--dur-base) var(--ease-out-back); }
+.card-expand-btn:hover {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border-color: var(--border);
+}
+.card-expand-btn:hover i { transform: scale(1.15); }
+.card-expand-btn:focus { outline: none; }
+.card-expand-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1.5px var(--accent);
+}
+@media (max-width: 576px) {
+  .card-expand-btn { width: 44px; height: 44px; top: 8px; right: 8px; }
+}
+
+body.has-expanded-card { overflow: hidden; }
+.card-expand-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1790;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  transition: opacity var(--dur-base) var(--ease-standard);
+}
+.card-expand-backdrop.is-visible { opacity: 1; }
+
+.tool-card.is-expanded {
+  --fs-zoom: 1.5;
+  position: fixed;
+  inset: clamp(0px, 2.5vmin, 28px);
+  z-index: 1800;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(18px, 3.2vmin, 40px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-shadow: 0 30px 80px rgba(2, 6, 23, 0.45);
+  transform: none !important;
+  animation: card-expand-in var(--dur-slow) var(--ease-standard) both;
+}
+@keyframes card-expand-in {
+  from { opacity: 0; scale: 0.94; }
+  to   { opacity: 1; scale: 1; }
+}
+.tool-card.is-expanded > .card-expand-btn {
+  top: clamp(10px, 2vmin, 22px);
+  right: clamp(10px, 2vmin, 22px);
+  width: 44px;
+  max-width: none;
+  height: 44px;
+  font-size: 1.1rem;
+}
+.tool-card.is-expanded > form { display: contents; }
+.tool-card.is-expanded > *,
+.tool-card.is-expanded > form > * {
+  width: 100%;
+  max-width: 560px;
+  flex: none;
+}
+.tool-card.is-expanded > form > .btn { width: auto; }
+.tool-card.is-expanded > h2,
+.tool-card.is-expanded > .picker-head {
+  order: -2;
+  max-width: none;
+  justify-content: center;
+  text-align: center;
+  font-size: clamp(1.35rem, 1rem + 1.6vmin, 2.1rem);
+  margin-bottom: clamp(6px, 1.5vmin, 18px);
+  padding-left: 44px;
+  padding-right: 44px;
+}
+.tool-card.is-expanded > .picker-head h3 { font-size: inherit; }
+/* The stage (dice, coin, ball, cookie…) takes all spare height. */
+.tool-card.is-expanded .fs-stage {
+  order: -1;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* Wheel (canvas, sized by wheel.js), teams and picker text size themselves. */
+.tool-card.is-expanded .fs-stage:not(.fs-text):not(.wheel-stage):not(.team-results) > * { zoom: var(--fs-zoom); }
+/* The straws' cup is laid out against the stage itself, so zoom it whole
+   (a little less: the stage is tall). */
+.tool-card.is-expanded .straws-stage { zoom: calc(var(--fs-zoom) * 0.55); flex: none; margin: auto 0; display: block; width: 360px; }
+.tool-card.is-expanded .straws-stage > * { zoom: 1; }
+/* An empty stage (nothing rolled/split yet) shows a soft hint instead of a void. */
+.tool-card.is-expanded .fs-stage[data-empty]:empty::before {
+  content: attr(data-empty);
+  color: var(--muted);
+  font-size: clamp(1rem, 0.8rem + 1vmin, 1.35rem);
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 1.2em 1.8em;
+  text-align: center;
+}
+.tool-card.is-expanded .btn-row { justify-content: center; }
+.tool-card.is-expanded .btn-row .btn { font-size: 1.05rem; padding: 0.5rem 1.4rem; }
+.tool-card.is-expanded .result-line {
+  font-size: clamp(1.1rem, 0.8rem + 1.2vmin, 1.6rem);
+  text-align: center;
+}
+.tool-card.is-expanded .form-group { margin-bottom: 10px; }
+.tool-card.is-expanded.tool-dice .form-group,
+.tool-card.is-expanded.tool-straws .form-group,
+.tool-card.is-expanded .lotto-fields .form-group {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.tool-card.is-expanded.tool-dice .form-group label,
+.tool-card.is-expanded.tool-straws .form-group label,
+.tool-card.is-expanded .lotto-fields label { margin: 0; }
+.tool-card.is-expanded .lotto-fields { justify-content: center; }
+.tool-card.is-expanded .lotto-balls { flex-wrap: wrap; align-content: center; }
+.tool-card.is-expanded .cookie-slip { text-align: center; }
+.tool-card.is-expanded > p,
+.tool-card.is-expanded > form > p { text-align: center; }
+
+@media (min-width: 700px) and (min-height: 640px) {
+  .tool-card.is-expanded { --fs-zoom: 1.9; }
+}
+@media (min-width: 1100px) and (min-height: 820px) {
+  .tool-card.is-expanded { --fs-zoom: 2.4; }
+}
+@media (max-height: 560px) {
+  .tool-card.is-expanded { --fs-zoom: 1.15; }
+  .tool-card.is-expanded .straws-stage { zoom: 0.38; }
+  .tool-card.is-expanded > h2,
+  .tool-card.is-expanded > .picker-head { margin-bottom: 4px; }
+}
+@media (max-width: 576px) {
+  .tool-card.is-expanded { inset: 0; border-radius: 0; border: 0; }
+}
+
+/* Tools with a list: the stage on one side, the list + controls on the other. */
+.tool-card.is-expanded.tool-wheel,
+.tool-card.is-expanded.tool-teams,
+.tool-card.is-expanded.picker-section {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+  /* Row 2 holds the name list: it gets whatever height the other controls
+     leave (and scrolls inside), so the side column never overflows. */
+  grid-template-rows: auto minmax(0, max-content) repeat(6, auto) minmax(0, 1fr);
+  column-gap: clamp(20px, 4vw, 56px);
+  align-items: start;
+}
+.tool-card.is-expanded > .name-list {
+  grid-row: 2;
+  align-self: stretch;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tool-card.is-expanded > .name-list > * { flex: none; }
+.tool-card.is-expanded > .name-list > .name-list-items {
+  flex: 0 1 auto;
+  min-height: 88px;
+  max-height: none;
+}
+.tool-card.is-expanded.tool-wheel > *,
+.tool-card.is-expanded.tool-teams > *,
+.tool-card.is-expanded.picker-section > * {
+  grid-column: 2;
+  width: auto;
+  max-width: none;
+  min-width: 0;
+}
+.tool-card.is-expanded.tool-wheel > h2,
+.tool-card.is-expanded.tool-teams > h2,
+.tool-card.is-expanded.picker-section > .picker-head { grid-column: 1 / -1; }
+.tool-card.is-expanded.tool-wheel > .fs-stage,
+.tool-card.is-expanded.tool-teams > .fs-stage,
+.tool-card.is-expanded.picker-section > .fs-stage {
+  grid-column: 1;
+  grid-row: 2 / -1;
+  align-self: stretch;
+  height: 100%;
+}
+.tool-card.is-expanded.tool-wheel > :not(.fs-stage):not(h2),
+.tool-card.is-expanded.tool-teams > :not(.fs-stage):not(h2),
+.tool-card.is-expanded.picker-section > :not(.fs-stage):not(.picker-head) { text-align: left; }
+.tool-card.is-expanded.tool-wheel .btn-row,
+.tool-card.is-expanded.tool-teams .btn-row,
+.tool-card.is-expanded.picker-section .btn-row { justify-content: flex-start; }
+.tool-card.is-expanded .name-toggle { font-size: 1.05rem; min-height: 44px; }
+.tool-card.is-expanded.tool-wheel .wheel-stage {
+  align-items: center;
+  margin: 0;
+  /* The canvas is sized from the stage (wheel.js), so the stage must not be
+     sized from the canvas — otherwise the two grow each other. */
+  contain: size;
+  /* Keep the tabletop tilt's proportions at the larger size: a 760px
+     perspective on a ~600px wheel would throw its near edge off-screen. */
+  transform: perspective(1600px) rotateX(16deg);
+}
+.tool-card.is-expanded.tool-wheel #wheel-canvas { max-width: none; }
+.tool-card.is-expanded.tool-teams .team-results {
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  align-content: start;
+  align-items: start;
+  justify-content: stretch;
+  display: grid;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+}
+.tool-card.is-expanded.picker-section .picker-result {
+  margin: 0;
+  font-size: clamp(1.8rem, 1rem + 4vmin, 4rem);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* Portrait / narrow: stack — stage first, list + controls below. */
+@media (max-width: 560px), (max-aspect-ratio: 1/1) {
+  .tool-card.is-expanded.tool-wheel,
+  .tool-card.is-expanded.tool-teams,
+  .tool-card.is-expanded.picker-section {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    align-content: start;
+  }
+  .tool-card.is-expanded.tool-wheel > *,
+  .tool-card.is-expanded.tool-teams > *,
+  .tool-card.is-expanded.picker-section > * { grid-column: 1; }
+  .tool-card.is-expanded.tool-wheel > .fs-stage,
+  .tool-card.is-expanded.tool-teams > .fs-stage,
+  .tool-card.is-expanded.picker-section > .fs-stage {
+    grid-row: auto;
+    height: auto;
+    order: 0; /* DOM order: wheel on top; teams/picker results below the controls */
+  }
+  .tool-card.is-expanded.tool-teams .team-results { overflow: visible; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .tool-card.is-expanded.tool-wheel .wheel-stage { height: min(calc(100vw - 32px), 42dvh); }
+  .tool-card.is-expanded > .name-list { grid-row: auto; }
+  .tool-card.is-expanded.tool-wheel > .name-list > .name-list-items { max-height: calc(56dvh - 290px); min-height: 96px; }
+  .tool-card.is-expanded.tool-teams > .name-list > .name-list-items { max-height: 30dvh; }
+  .tool-card.is-expanded.picker-section > .fs-stage { min-height: 22dvh; display: flex; }
+  .tool-card.is-expanded.picker-section > .name-list > .name-list-items { max-height: calc(78dvh - 330px); min-height: 96px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tool-card.is-expanded { animation: none; }
+  .card-expand-backdrop { transition: none; }
+  .card-expand-btn i { transition: none; }
 }

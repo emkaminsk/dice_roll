@@ -73,6 +73,12 @@ Order within a tier is the suggested build order. Check items off as they ship.
 - [ ] **Share a result** — copy a result as text/emoji ("🎲 rolled 17 on d20") via the
   clipboard API. No server, no URLs with state.
 - [x] **Dark mode** — follows `prefers-color-scheme` by default, with a manual light/dark toggle (top right, `theme.js`, saved in `localStorage`).
+- [x] **Full-screen cards** — every Quick Tools card (pickers included) expands to an
+  in-page full-screen view (`card_expand.js`) laid out to fit without scrolling; list
+  tools put the list beside the stage on wide screens and stack on phones.
+- [x] **Name lists instead of textareas** — wheel, team splitter and pickers share a
+  list editor (`name_list.js`): click an entry to take it out of the draw (temporary),
+  click again to restore; add/paste/delete; entries saved in `localStorage`.
 - [ ] **PWA offline** — service worker + existing manifest so the page works offline.
 
 ## Non-goals (unchanged from the PRD)

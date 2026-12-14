@@ -104,8 +104,12 @@ single-purpose tools on one page.
 ### 3.4 General
 
 - FR-023: All tools coexist on a single page and operate independently of one another.
-- FR-024: No user data is stored on the server, and nothing persists across page
-  reloads; reloading the page resets all inputs and results.
+- FR-024: No user data is stored on the server. Results never persist across reloads.
+  The name/option lists of the wheel, team splitter and pickers are remembered in the
+  browser's `localStorage` as a convenience (the tools work fully without it); a
+  name's temporary "out" state is not saved.
+- FR-024a: Every Quick Tools card can be expanded to a full-window view (button in its
+  top-right corner; Esc or the button closes it), laid out to fit without scrolling.
 - FR-025: The back-end sets permissive CORS headers and handles `OPTIONS` preflight
   requests for its `GET` and `POST` endpoints.
 - FR-026: The application is packaged and runnable via Docker Compose, exposing the

@@ -2,7 +2,8 @@
 (function () {
   const canvas = document.querySelector('#wheel-canvas');
   const ctx = canvas.getContext('2d');
-  const namesInput = document.querySelector('#wheel-names');
+  const namesHost = document.querySelector('#wheel-names');
+  const stageEl = document.querySelector('.wheel-stage');
   const spinBtn = document.querySelector('#wheel-spin');
   const resultEl = document.querySelector('#wheel-result');
   const pointerEl = document.querySelector('.wheel-pointer');
@@ -13,6 +14,9 @@
     '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6',
   ];
 
+  // All drawing happens in a fixed 320-unit coordinate space; the bitmap is
+  // scaled to the on-screen size × devicePixelRatio so it stays crisp when the
+  // card is expanded to full screen.
   const SIZE = 320;
   const CENTER = SIZE / 2;
   const RADIUS = CENTER - 8;
@@ -69,37 +73,65 @@
   let idlePausedUntil = 0;
   let lastIdle = 0;
 
-  // localStorage persistence — a convenience only. All access is guarded so the
-  // wheel works fully when storage is unavailable/disabled (private mode, etc.).
-  const STORAGE_KEY = 'wheel-names';
+  // localStorage persistence (via NameList) — a convenience only; the wheel
+  // works fully when storage is unavailable. Earlier versions stored the roster
+  // as newline-separated text under 'wheel-names'; migrate it once.
+  const STORAGE_KEY = 'wheel-name-list';
+  const LEGACY_KEY = 'wheel-names';
 
-  function loadSavedNames() {
+  function migrateLegacy() {
     try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      // Only restore a non-empty saved roster; otherwise keep the seed names.
-      return saved && saved.trim() !== '' ? saved : null;
-    } catch (e) {
-      return null;
-    }
+      if (window.localStorage.getItem(STORAGE_KEY) !== null) return;
+      const legacy = window.localStorage.getItem(LEGACY_KEY);
+      if (legacy && legacy.trim() !== '') {
+        const list = legacy.split('\n').map((v) => v.trim()).filter((v) => v !== '');
+        window.NameList.writeStored(STORAGE_KEY, list);
+      }
+      window.localStorage.removeItem(LEGACY_KEY);
+    } catch (e) { /* storage unavailable — ignore */ }
   }
 
-  function saveNames() {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, namesInput.value);
-    } catch (e) {
-      /* storage unavailable — ignore, never block the wheel */
-    }
-  }
+  migrateLegacy();
+  const nameList = window.NameList.create(namesHost, {
+    storageKey: STORAGE_KEY,
+    initial: ['Alice', 'Bob'],
+    label: 'Wheel names',
+    onChange: () => {
+      if (!spinning) nameList.clearHighlight();
+      draw();
+    },
+  });
 
   function names() {
-    return namesInput.value
-      .split('\n')
-      .map((v) => v.trim())
-      .filter((v) => v !== '');
+    return nameList.active();
+  }
+
+  // Match the canvas bitmap to its displayed size. In the normal card the
+  // wheel is at most 320px wide; expanded, it grows to fill the stage.
+  let cssSize = 0;
+  function resize() {
+    const expanded = !!stageEl.closest('.is-expanded');
+    const w = stageEl.clientWidth;
+    let size = Math.min(w, SIZE);
+    if (expanded) {
+      // Leave room for the pointer and the rim's drop shadow under the tilt.
+      size = Math.min(w, stageEl.clientHeight - 48);
+    }
+    size = Math.max(160, Math.floor(size));
+    const dpr = window.devicePixelRatio || 1;
+    if (size === cssSize && canvas.width === Math.round(size * dpr)) return;
+    cssSize = size;
+    canvas.style.width = size + 'px';
+    canvas.style.height = size + 'px';
+    canvas.width = Math.round(size * dpr);
+    canvas.height = Math.round(size * dpr);
+    draw();
   }
 
   function draw() {
     const list = names();
+    const scale = canvas.width / SIZE;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, SIZE, SIZE);
 
     if (list.length === 0) {
@@ -133,7 +165,10 @@
         const maxWidth = (RADIUS - LABEL_ANCHOR) - HUB_RADIUS - LABEL_PAD;
         // Wedge thickness (chord) at the text band's mid radius, padded.
         const midRadius = (HUB_RADIUS + LABEL_PAD + (RADIUS - LABEL_ANCHOR)) / 2;
-        const maxHeight = ANGLE_FILL * 2 * midRadius * Math.sin(seg / 2);
+        // A lone entry fills the whole wheel (sin(π) = 0 would hide its label).
+        const maxHeight = list.length === 1
+          ? LABEL_BASE_PX
+          : ANGLE_FILL * 2 * midRadius * Math.sin(seg / 2);
 
         fitLabelFont(name, maxWidth, maxHeight);
         const label = ellipsize(name, maxWidth);
@@ -157,7 +192,8 @@
     const enough = list.length >= 2;
     spinBtn.disabled = spinning || !enough;
     if (!spinning) {
-      spinBtn.textContent = enough ? 'Spin' : 'Add at least 2 names';
+      spinBtn.textContent = enough ? 'Spin'
+        : nameList.all().length >= 2 ? 'Bring at least 2 names back in' : 'Add at least 2 names';
     }
   }
 
@@ -166,6 +202,8 @@
     if (list.length < 2 || spinning) return; // FR-021
 
     spinning = true;
+    nameList.setLocked(true);
+    nameList.clearHighlight();
     resultEl.textContent = '';
     if (window.Celebration) window.Celebration.hide();
     updateSpinState(list);
@@ -191,6 +229,8 @@
       angle = target;
       draw();
       spinning = false;
+      nameList.setLocked(false);
+      nameList.highlight(winner);
       updateSpinState(names());
       resultEl.innerHTML = `Winner: <span class="highlight">${escapeHtml(list[winner])}</span>`;
       if (window.Celebration) window.Celebration.show(list[winner]);
@@ -214,6 +254,8 @@
         requestAnimationFrame(frame);
       } else {
         spinning = false;
+        nameList.setLocked(false);
+        nameList.highlight(winner);
         if (pointerEl) pointerEl.classList.remove('is-spinning');
         // Hold the winner under the pointer before the idle drift resumes.
         idlePausedUntil = performance.now() + 2500;
@@ -231,16 +273,10 @@
     }[c]));
   }
 
-  canvas.width = SIZE;
-  canvas.height = SIZE;
-  // Restore a previously saved roster if one exists; otherwise seed with defaults.
-  namesInput.value = loadSavedNames() || 'Alice\nBob';
-  namesInput.addEventListener('input', () => {
-    saveNames();
-    draw();
-  });
   spinBtn.addEventListener('click', spin);
-  draw();
+  resize();
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(stageEl);
+  else window.addEventListener('resize', resize);
 
   // Ambient counter-clockwise idle drift (attract motion).
   function idleTick(now) {

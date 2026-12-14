@@ -61,6 +61,36 @@ def page(server):
 import re
 
 
+PICKER = ".picker-section .option-list"
+
+
+def set_names(page, host, names):
+    """Replace the entries of a name list (wheel, teams or a picker) via its UI."""
+    clear = page.locator(f"{host} .name-list-clear").first
+    if clear.is_visible():
+        clear.click()  # first tap arms the clear…
+        clear.click()  # …second tap confirms
+    field = page.locator(f"{host} .name-add-input").first
+    for name in names:
+        field.fill(name)
+        field.press("Enter")
+
+
+def all_names(page, host):
+    """Every entry of a name list, in order (in or out)."""
+    return page.locator(f"{host} .name-text").all_text_contents()
+
+
+def active_names(page, host):
+    """The entries currently "in" the draw."""
+    return page.locator(f"{host} .name-item:not(.is-out) .name-text").all_text_contents()
+
+
+def toggle_name(page, host, name):
+    """Click a row to take it out of (or bring it back into) the draw."""
+    page.locator(f"{host} .name-toggle", has_text=name).first.click()
+
+
 def _rolled_value(page):
     """Wait for the roll animation to finish and return the rolled number."""
     page.wait_for_function(
@@ -124,9 +154,7 @@ def test_dice_count_invalid_falls_back_to_one(page):
 
 def test_picker_draws_only_entered_options(page):
     """Draw returns one of the non-empty options (FR-009, US-005)."""
-    fields = page.locator(".picker-section .option-field")
-    fields.nth(0).fill("Pizza")
-    fields.nth(1).fill("Sushi")
+    set_names(page, PICKER, ["Pizza", "Sushi"])
     page.locator(".picker-section .btn-primary").first.click()
     result = page.text_content(".picker-section .result-line")
     assert "Pizza" in result or "Sushi" in result
@@ -134,19 +162,18 @@ def test_picker_draws_only_entered_options(page):
 
 def test_picker_clear_result(page):
     """Clear result removes the picked text without touching the options."""
-    fields = page.locator(".picker-section .option-field")
-    fields.nth(0).fill("Pizza")
-    fields.nth(1).fill("Sushi")
-    page.get_by_role("button", name="Draw").first.click()
+    set_names(page, PICKER, ["Pizza", "Sushi"])
+    page.get_by_role("button", name="Draw", exact=True).first.click()
     assert page.text_content(".picker-section .result-line").strip() != ""
     page.get_by_role("button", name="Clear result").first.click()
     assert page.text_content(".picker-section .result-line").strip() == ""
     # Options remain intact.
-    assert fields.nth(0).input_value() == "Pizza"
+    assert all_names(page, PICKER) == ["Pizza", "Sushi"]
 
 
 def test_picker_empty_shows_guidance(page):
     """Drawing with no options shows guidance, not a crash (FR-010, US-006)."""
+    assert all_names(page, PICKER) == []
     page.locator(".picker-section .btn-primary").first.click()
     assert "no options" in page.text_content(".picker-section .result-line").lower()
 
@@ -157,6 +184,37 @@ def test_add_and_remove_picker_section(page):
     page.click("#add-section")
     assert page.locator(".picker-section").count() == 2
     page.locator(".picker-section .btn-remove").last.click()
+    assert page.locator(".picker-section").count() == 1
+
+
+def test_picker_excluded_option_never_drawn(page):
+    """An option clicked "out" is skipped by the draw; all out shows guidance."""
+    set_names(page, PICKER, ["Pizza", "Sushi"])
+    toggle_name(page, PICKER, "Sushi")
+    for _ in range(6):
+        page.get_by_role("button", name="Draw", exact=True).first.click()
+        assert "Pizza" in page.text_content(".picker-section .result-line")
+    assert page.locator(f"{PICKER} .name-item.is-picked .name-text").text_content() == "Pizza"
+    toggle_name(page, PICKER, "Pizza")
+    page.get_by_role("button", name="Draw", exact=True).first.click()
+    assert "every option is out" in page.text_content(".picker-section .result-line").lower()
+
+
+def test_pickers_persist_across_reload(page):
+    """Every picker's options (and the extra pickers themselves) are remembered."""
+    set_names(page, PICKER, ["Pizza", "Sushi"])
+    page.click("#add-section")
+    second = ".picker-section >> nth=1"
+    set_names(page, f"{second} >> .option-list", ["Red", "Blue"])
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    assert page.locator(".picker-section").count() == 2
+    assert page.locator(".picker-section").nth(0).locator(".name-text").all_text_contents() == ["Pizza", "Sushi"]
+    assert page.locator(".picker-section").nth(1).locator(".name-text").all_text_contents() == ["Red", "Blue"]
+    # Removing a picker forgets it.
+    page.locator(".picker-section .btn-remove").last.click()
+    page.reload()
+    page.wait_for_load_state("networkidle")
     assert page.locator(".picker-section").count() == 1
 
 
@@ -174,8 +232,8 @@ def test_wheel_spin_announces_winner(page):
 
 def test_wheel_requires_two_names(page):
     """With fewer than two names the Spin control is disabled (FR-021, US-014)."""
-    # Reduce the textarea to a single name.
-    page.fill("#wheel-names", "Alice")
+    # Reduce the list to a single name.
+    set_names(page, "#wheel-names", ["Alice"])
     assert page.is_disabled("#wheel-spin")
 
 
@@ -194,10 +252,91 @@ def test_wheel_spin_shows_celebration_overlay(page):
 
 def test_wheel_names_persist_across_reload(page):
     """The roster is saved to localStorage and restored after a reload."""
-    page.fill("#wheel-names", "Zoe\nYann\nXavier")
+    set_names(page, "#wheel-names", ["Zoe", "Yann", "Xavier"])
     page.reload()
     page.wait_for_load_state("networkidle")
-    assert page.input_value("#wheel-names") == "Zoe\nYann\nXavier"
+    assert all_names(page, "#wheel-names") == ["Zoe", "Yann", "Xavier"]
+
+
+def test_wheel_migrates_legacy_textarea_roster(page):
+    """A roster saved by the old textarea version (newline text) is carried over."""
+    page.evaluate(
+        "() => { localStorage.removeItem('wheel-name-list');"
+        " localStorage.setItem('wheel-names', 'Old\\nRoster\\n'); }"
+    )
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    assert all_names(page, "#wheel-names") == ["Old", "Roster"]
+    assert page.evaluate("() => localStorage.getItem('wheel-names')") is None
+
+
+def test_wheel_excluded_name_never_wins(page):
+    """A name clicked "out" is removed from the wheel and can never win."""
+    page.emulate_media(reduced_motion="reduce")  # land instantly (read at load)
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    set_names(page, "#wheel-names", ["Ann", "Bob", "Cy"])
+    toggle_name(page, "#wheel-names", "Bob")
+    assert active_names(page, "#wheel-names") == ["Ann", "Cy"]
+    assert page.get_attribute("#wheel-names .name-toggle >> nth=1", "aria-pressed") == "false"
+    for _ in range(8):
+        page.click("#wheel-spin")
+        page.wait_for_function(
+            "() => document.querySelector('#wheel-result').textContent.includes('Winner')"
+        )
+        result = page.text_content("#wheel-result")
+        assert "Bob" not in result
+        assert "Ann" in result or "Cy" in result
+        page.evaluate("() => window.Celebration && window.Celebration.hide()")
+        page.evaluate("() => { document.querySelector('#wheel-result').textContent = ''; }")
+
+
+def test_wheel_excluded_name_comes_back(page):
+    """Clicking an excluded name again restores it; "Everyone back in" restores all."""
+    set_names(page, "#wheel-names", ["Ann", "Bob", "Cy"])
+    toggle_name(page, "#wheel-names", "Bob")
+    toggle_name(page, "#wheel-names", "Bob")
+    assert active_names(page, "#wheel-names") == ["Ann", "Bob", "Cy"]
+    toggle_name(page, "#wheel-names", "Ann")
+    toggle_name(page, "#wheel-names", "Cy")
+    assert page.is_disabled("#wheel-spin")
+    assert "1 of 3 in" in page.text_content("#wheel-names .name-list-count")
+    page.click("#wheel-names .name-list-reset")
+    assert active_names(page, "#wheel-names") == ["Ann", "Bob", "Cy"]
+    assert not page.is_disabled("#wheel-spin")
+
+
+def test_wheel_exclusions_reset_on_reload(page):
+    """Names are remembered, but the "out" state is temporary."""
+    set_names(page, "#wheel-names", ["Ann", "Bob", "Cy"])
+    toggle_name(page, "#wheel-names", "Bob")
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    assert active_names(page, "#wheel-names") == ["Ann", "Bob", "Cy"]
+
+
+def test_name_list_delete_and_paste(page):
+    """× deletes an entry for good; pasting several lines adds one entry per line."""
+    set_names(page, "#wheel-names", ["Ann", "Bob"])
+    page.click("#wheel-names .name-delete[aria-label='Delete Ann']")
+    assert all_names(page, "#wheel-names") == ["Bob"]
+    page.evaluate(
+        """() => {
+          const input = document.querySelector('#wheel-names .name-add-input');
+          const data = new DataTransfer();
+          data.setData('text/plain', 'Cy\\nDee\\n\\nEli');
+          input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        }"""
+    )
+    assert all_names(page, "#wheel-names") == ["Bob", "Cy", "Dee", "Eli"]
+
+
+def test_name_list_clear_needs_confirmation(page):
+    """One tap on "Clear all" only arms it; the second tap empties the list."""
+    page.click("#wheel-names .name-list-clear")
+    assert all_names(page, "#wheel-names") == ["Alice", "Bob"]
+    page.click("#wheel-names .name-list-clear")
+    assert all_names(page, "#wheel-names") == []
 
 
 def _flip_coin(page):
@@ -237,17 +376,15 @@ def test_coin_streak_counts_runs(page):
 def test_coin_flip_does_not_disturb_other_tools(page):
     """Flipping the coin leaves dice, wheel, and picker independent (US independence)."""
     page.fill("#max", "20")
-    page.fill("#wheel-names", "Alice\nBob")
-    fields = page.locator(".picker-section .option-field")
-    fields.nth(0).fill("Pizza")
-    fields.nth(1).fill("Sushi")
+    set_names(page, "#wheel-names", ["Alice", "Bob"])
+    set_names(page, PICKER, ["Pizza", "Sushi"])
 
     _flip_coin(page)
 
     # Other tools' inputs are untouched...
     assert page.input_value("#max") == "20"
-    assert page.input_value("#wheel-names") == "Alice\nBob"
-    assert fields.nth(0).input_value() == "Pizza"
+    assert all_names(page, "#wheel-names") == ["Alice", "Bob"]
+    assert all_names(page, PICKER) == ["Pizza", "Sushi"]
     # ...and they still work after a flip.
     page.click("form[name='Dice'] button[type=submit]")
     assert 1 <= _rolled_value(page) <= 20
@@ -310,17 +447,15 @@ def test_draw_straws_new_round_reshuffles(page):
 def test_draw_straws_does_not_disturb_other_tools(page):
     """Drawing straws leaves dice, wheel, coin, 8-ball, and picker independent."""
     page.fill("#max", "20")
-    page.fill("#wheel-names", "Alice\nBob")
-    fields = page.locator(".picker-section .option-field")
-    fields.nth(0).fill("Pizza")
-    fields.nth(1).fill("Sushi")
+    set_names(page, "#wheel-names", ["Alice", "Bob"])
+    set_names(page, PICKER, ["Pizza", "Sushi"])
 
     _find_short_straw(page)
 
     # Other tools' inputs are untouched...
     assert page.input_value("#max") == "20"
-    assert page.input_value("#wheel-names") == "Alice\nBob"
-    assert fields.nth(0).input_value() == "Pizza"
+    assert all_names(page, "#wheel-names") == ["Alice", "Bob"]
+    assert all_names(page, PICKER) == ["Pizza", "Sushi"]
     # ...and they still work after a draw.
     page.click("form[name='Dice'] button[type=submit]")
     assert 1 <= _rolled_value(page) <= 20
@@ -349,7 +484,7 @@ def _split_teams(page):
 
 def test_team_splitter_even_split(page):
     """6 names into 2 teams gives two 3/3 teams covering all names, no duplicates."""
-    page.fill("#team-names", "Ann\nBob\nCy\nDee\nEli\nFay")
+    set_names(page, "#team-names", ["Ann", "Bob", "Cy", "Dee", "Eli", "Fay"])
     page.fill("#team-count", "2")
     teams = _split_teams(page)
     assert len(teams) == 2
@@ -361,7 +496,7 @@ def test_team_splitter_even_split(page):
 
 def test_team_splitter_uneven_split(page):
     """5 names into 2 teams gives sizes 3 and 2 (differ by at most one)."""
-    page.fill("#team-names", "Ann\nBob\nCy\nDee\nEli")
+    set_names(page, "#team-names", ["Ann", "Bob", "Cy", "Dee", "Eli"])
     page.fill("#team-count", "2")
     teams = _split_teams(page)
     assert sorted(len(t) for t in teams) == [2, 3]
@@ -371,7 +506,7 @@ def test_team_splitter_uneven_split(page):
 
 def test_team_splitter_too_many_teams_shows_guidance(page):
     """More teams than names shows guidance, no crash and no team cards."""
-    page.fill("#team-names", "Ann\nBob")
+    set_names(page, "#team-names", ["Ann", "Bob"])
     page.fill("#team-count", "5")
     page.click("#team-split")
     assert page.locator("#team-results .team-card").count() == 0
@@ -381,25 +516,44 @@ def test_team_splitter_too_many_teams_shows_guidance(page):
 
 def test_team_splitter_too_few_names_disables_split(page):
     """With fewer than two names the Split control is disabled (guidance, not crash)."""
-    page.fill("#team-names", "Ann")
+    set_names(page, "#team-names", ["Ann"])
     assert page.is_disabled("#team-split")
+
+
+def test_team_splitter_skips_excluded_names(page):
+    """Names clicked "out" are never placed in a team."""
+    set_names(page, "#team-names", ["Ann", "Bob", "Cy", "Dee", "Eli"])
+    toggle_name(page, "#team-names", "Cy")
+    page.fill("#team-count", "2")
+    teams = _split_teams(page)
+    members = sorted(m for t in teams for m in t)
+    assert members == ["Ann", "Bob", "Dee", "Eli"]
+    assert sorted(len(t) for t in teams) == [2, 2]
+
+
+def test_team_names_persist_separately_from_wheel(page):
+    """Team and wheel lists are saved independently and survive a reload."""
+    set_names(page, "#team-names", ["Ann", "Bob", "Cy"])
+    set_names(page, "#wheel-names", ["Zed", "Yo"])
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    assert all_names(page, "#team-names") == ["Ann", "Bob", "Cy"]
+    assert all_names(page, "#wheel-names") == ["Zed", "Yo"]
 
 
 def test_team_splitter_does_not_disturb_other_tools(page):
     """Splitting teams leaves dice, wheel, and picker independent."""
     page.fill("#max", "20")
-    page.fill("#wheel-names", "Alice\nBob")
-    fields = page.locator(".picker-section .option-field")
-    fields.nth(0).fill("Pizza")
-    fields.nth(1).fill("Sushi")
+    set_names(page, "#wheel-names", ["Alice", "Bob"])
+    set_names(page, PICKER, ["Pizza", "Sushi"])
 
-    page.fill("#team-names", "Ann\nBob\nCy\nDee")
+    set_names(page, "#team-names", ["Ann", "Bob", "Cy", "Dee"])
     _split_teams(page)
 
     # Other tools' inputs are untouched...
     assert page.input_value("#max") == "20"
-    assert page.input_value("#wheel-names") == "Alice\nBob"
-    assert fields.nth(0).input_value() == "Pizza"
+    assert all_names(page, "#wheel-names") == ["Alice", "Bob"]
+    assert all_names(page, PICKER) == ["Pizza", "Sushi"]
     # ...and they still work after a split.
     page.click("form[name='Dice'] button[type=submit]")
     assert 1 <= _rolled_value(page) <= 20
@@ -451,17 +605,15 @@ def test_lotto_k_greater_than_n_shows_guidance(page):
 def test_lotto_does_not_disturb_other_tools(page):
     """Drawing lucky numbers leaves dice, wheel, coin, and picker independent."""
     page.fill("#max", "20")
-    page.fill("#wheel-names", "Alice\nBob")
-    fields = page.locator(".picker-section .option-field")
-    fields.nth(0).fill("Pizza")
-    fields.nth(1).fill("Sushi")
+    set_names(page, "#wheel-names", ["Alice", "Bob"])
+    set_names(page, PICKER, ["Pizza", "Sushi"])
 
     _draw_lotto(page, 6)
 
     # Other tools' inputs are untouched...
     assert page.input_value("#max") == "20"
-    assert page.input_value("#wheel-names") == "Alice\nBob"
-    assert fields.nth(0).input_value() == "Pizza"
+    assert all_names(page, "#wheel-names") == ["Alice", "Bob"]
+    assert all_names(page, PICKER) == ["Pizza", "Sushi"]
     # ...and they still work after a draw.
     page.click("form[name='Dice'] button[type=submit]")
     assert 1 <= _rolled_value(page) <= 20
@@ -512,17 +664,15 @@ def test_fortune_cookie_reveals_fortune_and_lucky_numbers(page):
 def test_fortune_cookie_does_not_disturb_other_tools(page):
     """Cracking a cookie leaves dice, wheel, coin, and picker independent."""
     page.fill("#max", "20")
-    page.fill("#wheel-names", "Alice\nBob")
-    fields = page.locator(".picker-section .option-field")
-    fields.nth(0).fill("Pizza")
-    fields.nth(1).fill("Sushi")
+    set_names(page, "#wheel-names", ["Alice", "Bob"])
+    set_names(page, PICKER, ["Pizza", "Sushi"])
 
     _crack_cookie(page)
 
     # Other tools' inputs are untouched...
     assert page.input_value("#max") == "20"
-    assert page.input_value("#wheel-names") == "Alice\nBob"
-    assert fields.nth(0).input_value() == "Pizza"
+    assert all_names(page, "#wheel-names") == ["Alice", "Bob"]
+    assert all_names(page, PICKER) == ["Pizza", "Sushi"]
     # ...and they still work after a crack.
     page.click("form[name='Dice'] button[type=submit]")
     assert 1 <= _rolled_value(page) <= 20
@@ -575,17 +725,15 @@ def test_eightball_empty_question_shows_nudge_not_crash(page):
 def test_eightball_does_not_disturb_other_tools(page):
     """Asking the 8-ball leaves dice, wheel, coin, and picker independent."""
     page.fill("#max", "20")
-    page.fill("#wheel-names", "Alice\nBob")
-    fields = page.locator(".picker-section .option-field")
-    fields.nth(0).fill("Pizza")
-    fields.nth(1).fill("Sushi")
+    set_names(page, "#wheel-names", ["Alice", "Bob"])
+    set_names(page, PICKER, ["Pizza", "Sushi"])
 
     _ask_eightball(page)
 
     # Other tools' inputs are untouched...
     assert page.input_value("#max") == "20"
-    assert page.input_value("#wheel-names") == "Alice\nBob"
-    assert fields.nth(0).input_value() == "Pizza"
+    assert all_names(page, "#wheel-names") == ["Alice", "Bob"]
+    assert all_names(page, PICKER) == ["Pizza", "Sushi"]
     # ...and they still work after an ask.
     page.click("form[name='Dice'] button[type=submit]")
     assert 1 <= _rolled_value(page) <= 20
@@ -1146,15 +1294,15 @@ def test_gd_reduced_motion_renders_instantly(page):
 def test_gd_does_not_disturb_other_tools(page):
     """Running Group Draw leaves the quick tools' inputs and results alone."""
     page.fill("#max", "20")
-    page.fill("#team-names", "Ann\nBob\nCy")
-    page.fill("#wheel-names", "Alice\nBob")
+    set_names(page, "#team-names", ["Ann", "Bob", "Cy"])
+    set_names(page, "#wheel-names", ["Alice", "Bob"])
     _gd_open(page)
     page.click("#gd-load-example")
     _gd_draw(page)
     page.click("#tab-quick-tools")
     assert page.input_value("#max") == "20"
-    assert page.input_value("#team-names") == "Ann\nBob\nCy"
-    assert page.input_value("#wheel-names") == "Alice\nBob"
+    assert all_names(page, "#team-names") == ["Ann", "Bob", "Cy"]
+    assert all_names(page, "#wheel-names") == ["Alice", "Bob"]
     assert page.locator("#team-results .team-card").count() == 0
     page.click("form[name='Dice'] button[type=submit]")
     assert 1 <= _rolled_value(page) <= 20
@@ -2480,3 +2628,97 @@ def test_gd_attributes_reorder_drag_and_keyboard(page):
     assert names() == ["a", "c", "b"]
     page.click("#gd-add-person")
     assert heads()[3:6] == ["a", "c", "b"]
+
+
+# --- Full-screen cards ----------------------------------------------------
+
+QUICK_TOOLS = [
+    ".tool-dice", ".tool-wheel", ".tool-coin", ".tool-eightball",
+    ".tool-straws", ".tool-teams", ".tool-lotto", ".tool-cookie", ".picker-section",
+]
+
+
+def test_every_quick_tool_card_has_expand_button(page):
+    """Each Quick Tools card (pickers included) has a full-screen button top-right."""
+    for card in QUICK_TOOLS:
+        btn = page.locator(f"{card} > .card-expand-btn").first
+        assert btn.is_visible(), card
+        assert btn.get_attribute("aria-pressed") == "false"
+        card_box = page.locator(card).first.bounding_box()
+        box = btn.bounding_box()
+        assert box["x"] > card_box["x"] + card_box["width"] / 2, card
+        assert box["y"] < card_box["y"] + 40, card
+
+
+def test_expand_and_collapse_with_button_and_escape(page):
+    """The button toggles full screen; Esc closes it and focus returns to the button."""
+    btn = page.locator(".tool-wheel > .card-expand-btn")
+    btn.click()
+    assert "is-expanded" in page.get_attribute(".tool-wheel", "class")
+    assert btn.get_attribute("aria-pressed") == "true"
+    assert page.evaluate("() => document.body.classList.contains('has-expanded-card')")
+    # Content behind the card is inert.
+    assert page.evaluate("() => document.querySelector('.tool-dice').closest('[inert]') !== null")
+    page.keyboard.press("Escape")
+    assert "is-expanded" not in page.get_attribute(".tool-wheel", "class")
+    assert btn.get_attribute("aria-pressed") == "false"
+    assert page.evaluate("() => document.activeElement.classList.contains('card-expand-btn')")
+    assert page.evaluate("() => document.querySelector('[inert]') === null")
+    # And the button collapses it too.
+    btn.click()
+    btn.click()
+    assert "is-expanded" not in page.get_attribute(".tool-wheel", "class")
+
+
+def test_expanded_card_still_works_and_shows_celebration(page):
+    """Inside full screen the wheel spins and the celebration appears on top."""
+    page.click(".tool-wheel > .card-expand-btn")
+    page.click("#wheel-spin")
+    page.wait_for_function(
+        "() => document.querySelector('.celebration-overlay')?.classList.contains('is-visible')",
+        timeout=8000,
+    )
+    on_top = page.evaluate(
+        "() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)"
+        ".closest('.celebration-overlay') !== null"
+    )
+    assert on_top
+    # Esc dismisses the celebration first, the card stays expanded.
+    page.keyboard.press("Escape")
+    assert "is-expanded" in page.get_attribute(".tool-wheel", "class")
+
+
+@pytest.mark.parametrize("viewport", [(1280, 800), (375, 667)])
+def test_expanded_cards_fit_without_scrolling(page, viewport):
+    """Every expanded card fits the window — nothing to scroll."""
+    page.set_viewport_size({"width": viewport[0], "height": viewport[1]})
+    for card in QUICK_TOOLS:
+        page.click(f"{card} > .card-expand-btn")
+        page.wait_for_timeout(450)  # open animation
+        over = page.evaluate(
+            "() => { const c = document.querySelector('.is-expanded');"
+            " return c.scrollHeight - c.clientHeight; }"
+        )
+        assert over <= 1, f"{card} overflows by {over}px at {viewport}"
+        page.keyboard.press("Escape")
+
+
+def test_wheel_list_sits_beside_wheel_when_expanded(page):
+    """On a wide screen the name list is to the side of the wheel."""
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.click(".tool-wheel > .card-expand-btn")
+    page.wait_for_timeout(450)
+    wheel = page.locator("#wheel-canvas").bounding_box()
+    names = page.locator("#wheel-names").bounding_box()
+    assert names["x"] >= wheel["x"] + wheel["width"] - 1
+    assert wheel["width"] > 400  # grew from the 320px card size
+
+
+def test_expanding_does_not_change_tool_state(page):
+    """Full screen is presentational only: inputs and results survive it."""
+    page.fill("#max", "20")
+    set_names(page, "#wheel-names", ["Ann", "Bob"])
+    page.click(".tool-dice > .card-expand-btn")
+    page.keyboard.press("Escape")
+    assert page.input_value("#max") == "20"
+    assert all_names(page, "#wheel-names") == ["Ann", "Bob"]
