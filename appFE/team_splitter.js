@@ -1,7 +1,7 @@
 // Team splitter — fair Fisher–Yates shuffle (randomIndex) + round-robin dealing.
 // Pick the shuffle first, then reveal the teams; sizes differ by at most one.
 (function () {
-  const namesInput = document.querySelector('#team-names');
+  const namesHost = document.querySelector('#team-names');
   const countInput = document.querySelector('#team-count');
   const splitBtn = document.querySelector('#team-split');
   const resultEl = document.querySelector('#team-result');
@@ -12,11 +12,16 @@
     '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6',
   ];
 
+  // Its own list and storage key — independent of the wheel's names.
+  const nameList = window.NameList.create(namesHost, {
+    storageKey: 'team-name-list',
+    initial: ['Alice', 'Bob', 'Charlie', 'Dana', 'Erin', 'Frank'],
+    label: 'Team member names',
+    onChange: updateSplitState,
+  });
+
   function names() {
-    return namesInput.value
-      .split('\n')
-      .map((v) => v.trim())
-      .filter((v) => v !== '');
+    return nameList.active();
   }
 
   function teamCount() {
@@ -101,7 +106,7 @@
     const teams = teamCount();
 
     if (list.length < 2) {
-      guide('Add at least 2 names (one per line) to split into teams.');
+      guide('Add at least 2 names (or bring some back in) to split into teams.');
       return;
     }
     if (teams > list.length) {
@@ -119,16 +124,19 @@
 
     resultEl.innerHTML = `Split ${list.length} into <span class="highlight">${teams}</span> teams.`;
     render(buckets);
+    // Full screen on a phone stacks the teams below the controls: bring them into view.
+    if (teamsEl.closest('.is-expanded') && teamsEl.scrollIntoView) {
+      teamsEl.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    }
   }
 
   function updateSplitState() {
     const enough = names().length >= 2;
     splitBtn.disabled = !enough;
-    splitBtn.textContent = enough ? 'Split' : 'Add at least 2 names';
+    splitBtn.textContent = enough ? 'Split'
+      : nameList.all().length >= 2 ? 'Bring at least 2 names back in' : 'Add at least 2 names';
   }
 
-  namesInput.value = 'Alice\nBob\nCharlie\nDana\nErin\nFrank';
-  namesInput.addEventListener('input', updateSplitState);
   splitBtn.addEventListener('click', split);
   updateSplitState();
 })();

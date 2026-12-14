@@ -1,24 +1,24 @@
 # Dice Roll & Random Picker
 
 A lightweight, browser-based collection of fair random-selection tools. No login, no
-installation, nothing stored — reload the page to start fresh. It bundles nine
-independent quick tools on one tab, plus a rule-based **Group Draw** view on a second
+installation, nothing uploaded — name lists are remembered in this browser only. It bundles nine
+independent quick tools on one tab (each can be expanded to full screen with the ⤢ button in its corner), plus a rule-based **Group Draw** view on a second
 tab (linkable as `#group-draw`) and an **Assign Options** view on a third (`#assign-options`):
 
 - **🎲 Dice Roller** — roll one or several dice with any number of sides; see each
   die and the total.
-- **🎡 Wheel of Fortune** — type a list of names and spin an animated wheel to pick a winner, complete with a full-screen winner announcement and confetti burst. The name list is remembered between reloads (via `localStorage`, when available).
+- **🎡 Wheel of Fortune** — build a list of names (click a name to take it out for a spin, click again to bring it back) and spin an animated wheel to pick a winner, complete with a full-screen winner announcement and confetti burst. The name list is remembered between reloads (via `localStorage`, when available).
 - **🪙 Coin Flip** — flip a coin with an animated 3D toss (heads/tails), plus a session streak counter that tracks the current run and total flips.
 - **🎱 Magic 8-Ball** — ask a yes/no question, shake the ball, and get one of the 20 classic answers revealed in its triangle window. For entertainment only.
 - **🥤 Draw Straws** — a colourful bundle of straws in a cup; pick how many, then tap to pull one at a time until the short straw turns up. The short straw is chosen fairly up front; "New round" reshuffles.
-- **👥 Team Splitter** — paste a list of names and split them fairly into N random teams (uniform Fisher–Yates shuffle, then round-robin dealing so team sizes differ by at most one). Re-splitting reshuffles.
+- **👥 Team Splitter** — build (or paste) a list of names — click one to leave them out — and split them fairly into N random teams (uniform Fisher–Yates shuffle, then round-robin dealing so team sizes differ by at most one). Re-splitting reshuffles.
 - **🎰 Lucky Numbers** — draw k unique numbers from 1..N with presets for common
   lotteries (6 from 49, 5 from 50, …); the draw is a uniform k-combination (partial
   Fisher–Yates), revealed as ball-machine style balls and shown sorted ascending.
 - **🥠 Fortune Cookie** — crack open an animated cookie to reveal a playful fortune
   plus six "lucky numbers" (unique, from 1..69). Both are chosen fairly up front; the
   crack is pure decoration. For entertainment only.
-- **🎯 Random Picker** — enter options and draw one at random; add as many independent picker sections as you like.
+- **🎯 Random Picker** — list options and draw one at random (click an option to leave it out); add as many independent picker sections as you like. Options are remembered between reloads.
 - **🧩 Group Draw** (second tab) — define people with custom attributes, then draw them
   into groups under per-group rules (size, counts incl. combined `a = x and b = y` conditions, sums, keep apart/together,
   spread evenly, pin a person, pair two people together/apart), each rule a *must* or a *nice to have*. Mark people away
@@ -120,8 +120,10 @@ appFE/
   random.js          # shared uniform RNG (crypto.getRandomValues)
   page_utils.js      # neutral shared helpers (window.PageUtils): CSV cell, download, copy, notice, confetti, Worker runner
   celebration.js     # full-screen winner overlay + confetti (used by the wheel)
+  name_list.js       # shared name-list editor (window.NameList): click to take out/in, add, paste, delete, saved locally
+  card_expand.js     # full-screen "focus mode" for Quick Tools cards (window.CardExpand)
   dice_roll.js       # dice roller
-  value_selector.js  # add/remove independent picker sections
+  value_selector.js  # add/remove independent picker sections (options saved locally)
   theme.js           # light/dark toggle (follows OS by default, choice saved locally)
   wheel.js           # canvas Wheel of Fortune (name persistence + celebration)
   coin_flip.js       # animated 3D coin flip with a session streak counter
