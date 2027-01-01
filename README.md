@@ -25,7 +25,8 @@ tab (linkable as `#group-draw`) and an **Assign Options** view on a third (`#ass
   for a day, draw several rounds with as few repeat pairings as possible, fix a result by hand (tap to swap/move, re-checked
   live) and reveal it on the big screen in presenter mode. Strict
   mode explains impossible setups; "best effort" returns the closest split. Setups can
-  be pasted, imported/exported as JSON, and are autosaved in this browser only. Full
+  be pasted, imported/exported as JSON, and are autosaved in this browser only, separately
+  for each browser tab, so several tabs can hold different draws. Full
   behaviour, algorithm and fairness notes: [`.ai/spec-group-draw.md`](.ai/spec-group-draw.md).
 - **🏷️ Assign Options** (third tab) — hand out labels (chores, roles, topics…) to people over
   several rounds: slots per round for each label, labels per person per round, "once per person"
@@ -119,6 +120,7 @@ appFE/
   style.css          # modern-clean custom theme
   random.js          # shared uniform RNG (crypto.getRandomValues)
   page_utils.js      # neutral shared helpers (window.PageUtils): CSV cell, download, copy, notice, confetti, Worker runner
+  save_file.js       # shared "Save as" dialog for exports: system dialog, or an in-page name dialog
   celebration.js     # full-screen winner overlay + confetti (used by the wheel)
   name_list.js       # shared name-list editor (window.NameList): click to take out/in, add, paste, delete, saved locally
   card_expand.js     # full-screen "focus mode" for Quick Tools cards (window.CardExpand)

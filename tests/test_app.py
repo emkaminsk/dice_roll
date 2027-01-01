@@ -48,7 +48,10 @@ def page(server):
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        pg = browser.new_page()
+        context = browser.new_context()
+        # The system "Save as" dialog can't be driven headless: use the in-page one.
+        context.add_init_script("delete window.showSaveFilePicker")
+        pg = context.new_page()
         pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(server)
@@ -806,6 +809,16 @@ def _gd_import(page, setup):
     )
 
 
+def _gd_export(page, name=None):
+    """Export through the in-page name dialog (see `page` fixture); return the parsed file."""
+    page.click("#gd-export")
+    if name is not None:
+        page.fill("#save-dialog-name", name)
+    with page.expect_download() as dl:
+        page.click(".save-dialog [type=submit]")
+    return json.loads(Path(dl.value.path()).read_text())
+
+
 def _gd_draw(page, timeout=15000):
     """Click Draw and wait for a new result or a failure panel; return groups of person ids."""
     before = page.get_attribute("#gd-results", "data-draw-no")
@@ -1213,15 +1226,12 @@ def test_gd_export_reset_import_roundtrip(page):
     """Export → reset → import restores the identical setup; invalid JSON shows an error."""
     _gd_open(page)
     page.click("#gd-load-example")
-    with page.expect_download() as dl:
-        page.click("#gd-export")
-    exported = json.loads(Path(dl.value.path()).read_text())
+    exported = _gd_export(page)
     page.click("#gd-reset")
     assert page.locator("#gd-people-table tbody tr").count() == 0
     _gd_import(page, exported)
-    with page.expect_download() as dl2:
-        page.click("#gd-export")
-    assert json.loads(Path(dl2.value.path()).read_text()) == exported
+    dl2 = _gd_export(page)
+    assert dl2 == exported
     assert page.locator("#gd-people-table tbody tr").count() == 30
 
     page.set_input_files("#gd-import-file", files=[{"name": "bad.json", "mimeType": "application/json", "buffer": b"{not json"}])
@@ -1629,17 +1639,14 @@ def test_gd_export_roundtrip_preserves_rules_scopes_and_options(page):
     setup["groups"]["names"] = ["Red", "Blue", "Green", "Gold"]
     setup["options"]["balance"] = False
     _gd_import(page, setup)
-    with page.expect_download() as dl:
-        page.click("#gd-export")
-    exported = json.loads(Path(dl.value.path()).read_text())
+    exported = _gd_export(page)
     assert exported["rules"] == setup["rules"]
     assert exported["groups"]["names"] == ["Red", "Blue", "Green", "Gold"]
     assert exported["options"] == {"balance": False, "bestEffort": True}
     page.click("#gd-reset")
     _gd_import(page, exported)
-    with page.expect_download() as dl2:
-        page.click("#gd-export")
-    assert json.loads(Path(dl2.value.path()).read_text()) == exported
+    dl2 = _gd_export(page)
+    assert dl2 == exported
 
 
 def test_gd_setup_autosaved_and_restored_after_reload(page):
@@ -1652,6 +1659,112 @@ def test_gd_setup_autosaved_and_restored_after_reload(page):
     assert page.locator("#gd-people-table tbody tr").count() == 8
     page.click("#gd-clear-saved")
     assert page.evaluate("() => localStorage.getItem('groupDraw.setup.v1')") is None
+
+
+def _gd_second_tab(page):
+    """Another tab of the same browser (shared localStorage), opened on Group Draw."""
+    tab = page.context.new_page()
+    tab.on("dialog", lambda d: d.accept())
+    tab.goto(BASE_URL + "#group-draw")
+    return tab
+
+
+def _gd_saved_people(page, storage, n):
+    page.wait_for_function(
+        "([s, n]) => (JSON.parse(window[s].getItem('groupDraw.setup.v1') || '{}').people || []).length === n",
+        arg=[storage, n], timeout=4000)
+
+
+def test_gd_browser_tabs_keep_separate_setups(page):
+    """Two browser tabs hold different setups, and each survives its own reload."""
+    _gd_open(page)
+    _gd_import(page, _gd_setup(n=8, groups=2))
+    _gd_saved_people(page, "localStorage", 8)
+    other = _gd_second_tab(page)
+    rows = "#gd-people-table tbody tr"
+    assert other.locator(rows).count() == 0
+    _gd_import(other, _gd_setup(n=12, groups=3))
+    _gd_saved_people(other, "sessionStorage", 12)
+    page.reload()
+    other.reload()
+    assert page.locator(rows).count() == 8
+    assert other.locator(rows).count() == 12
+    assert page.locator("#gd-restore").is_hidden() and other.locator("#gd-restore").is_hidden()
+    # Resetting one tab leaves the other, and its saved copy, alone.
+    page.click("#gd-reset")
+    _gd_saved_people(page, "sessionStorage", 0)
+    _gd_saved_people(page, "localStorage", 12)
+    assert other.locator(rows).count() == 12
+    # Resetting the tab that wrote the shared copy removes it.
+    other.click("#gd-reset")
+    other.wait_for_function("() => localStorage.getItem('groupDraw.setup.v1') === null", timeout=4000)
+
+
+def test_gd_new_tab_offers_last_setup(page):
+    """A fresh tab starts empty but can open the last setup used in this browser."""
+    _gd_open(page)
+    assert page.locator("#gd-restore").is_hidden()
+    _gd_import(page, _gd_setup(n=8, groups=2))
+    _gd_saved_people(page, "localStorage", 8)
+    other = _gd_second_tab(page)
+    assert "8 people" in other.text_content("#gd-restore-text")
+    other.click("#gd-restore-open")
+    assert other.locator("#gd-people-table tbody tr").count() == 8
+    assert other.locator("#gd-restore").is_hidden()
+
+
+def test_gd_export_asks_for_file_name(page):
+    """Without a system dialog: pick a name; cancel saves nothing; the name is suggested next time."""
+    _gd_open(page)
+    _gd_import(page, _gd_setup(n=8, groups=2))
+    downloads = []
+    page.on("download", lambda d: downloads.append(d.suggested_filename))
+    page.click("#gd-export")
+    assert page.input_value("#save-dialog-name") == "setup"  # the imported file's name
+    page.keyboard.press("Escape")
+    page.wait_for_selector(".save-dialog", state="detached")
+    page.click("#gd-export")
+    page.fill("#save-dialog-name", "  ")
+    page.keyboard.press("Enter")
+    assert "Enter a file name" in page.text_content("#save-dialog-error")
+    page.click(".save-dialog [data-cancel]")
+    page.wait_for_selector(".save-dialog", state="detached")
+    assert downloads == []
+    assert len(_gd_export(page, "Camp: day 1/2.json")["people"]) == 8
+    assert downloads == ["Camp- day 1-2.json"]
+    page.wait_for_function("() => document.querySelector('#gd-io-notice').textContent.includes('Camp- day 1-2.json')")
+    page.click("#gd-export")
+    assert page.input_value("#save-dialog-name") == "Camp- day 1-2"
+
+
+def test_gd_export_uses_system_save_dialog(page):
+    """With showSaveFilePicker: the file is written there; cancel is silent; a failed write is reported."""
+    _gd_open(page)
+    _gd_import(page, _gd_setup(n=8, groups=2))
+    page.evaluate("""() => {
+      window.showSaveFilePicker = async (opts) => {
+        window.__suggested = opts.suggestedName;
+        if (window.__mode === 'cancel') throw new DOMException('x', 'AbortError');
+        return { name: 'picked.json', createWritable: async () => {
+          if (window.__mode === 'fail') throw new DOMException('x', 'NotAllowedError');
+          return { write: async (t) => { window.__text = t; }, close: async () => { window.__closed = true; } };
+        } };
+      };
+      window.__mode = 'cancel';
+    }""")
+    before = page.text_content("#gd-io-notice")
+    page.click("#gd-export")
+    page.wait_for_timeout(100)
+    assert page.text_content("#gd-io-notice") == before
+    assert page.locator(".save-dialog").count() == 0
+    page.evaluate("() => { window.__mode = 'ok'; }")
+    page.click("#gd-export")
+    page.wait_for_function("() => document.querySelector('#gd-io-notice').textContent.includes('picked.json')")
+    assert page.evaluate("() => window.__closed && window.__suggested") == "setup.json"
+    assert len(json.loads(page.evaluate("() => window.__text"))["people"]) == 8
+    page.evaluate("() => { window.__mode = 'fail'; }")
+    page.click("#gd-export")
+    page.wait_for_selector("#gd-io-notice.is-error")
 
 
 def test_gd_corrupt_saved_data_is_ignored(page):
@@ -1788,9 +1901,7 @@ def test_gd_label_count_rule_survives_export_import_and_autosave(page):
     setup = _gd_setup(people=_gd_sur(["Smith", "Jones", "Smith", "Lee"]), groups=2, rules=[SMITH_MAX1])
     _gd_import(page, setup)
     assert page.text_content(".gd-rule .gd-rule-target") == "surname = Smith"
-    with page.expect_download() as dl:
-        page.click("#gd-export")
-    exported = json.loads(Path(dl.value.path()).read_text())
+    exported = _gd_export(page)
     assert exported["rules"] == [SMITH_MAX1]
     page.wait_for_function(
         "() => (JSON.parse(localStorage.getItem('groupDraw.setup.v1') || '{}').rules || []).length === 1", timeout=4000)
@@ -2109,9 +2220,7 @@ def test_gd_absent_people_skip_the_draw(page):
     assert ids == sorted(f"p{i}" for i in range(10) if i not in (0, 3))
     assert sorted(len(g) for g in groups) == [4, 4]
     # Absence is part of the setup: exported, autosaved and restored.
-    with page.expect_download() as dl:
-        page.click("#gd-export")
-    exported = json.loads(Path(dl.value.path()).read_text())
+    exported = _gd_export(page)
     assert [p["id"] for p in exported["people"] if p.get("absent")] == ["p0", "p3"]
     assert len(exported["people"]) == 10
     page.wait_for_function(
@@ -2291,9 +2400,7 @@ def test_gd_person_rules_in_ui(page):
     # Renaming a person renames the rule; export keeps the rules.
     page.fill("#gd-people-table tr[data-person-id='p5'] input[data-field='name']", "Zed")
     assert page.text_content(".gd-rule[data-type='pin'] .gd-rule-target") == "Zed → Group 2"
-    with page.expect_download() as dl:
-        page.click("#gd-export")
-    exported = json.loads(Path(dl.value.path()).read_text())
+    exported = _gd_export(page)
     assert [(r["type"], r.get("mode")) for r in exported["rules"]] == [("pin", None), ("pair", "together"), ("pair", "apart")]
     assert exported["rules"][0]["personId"] == "p5" and exported["rules"][0]["group"] == 1
     # Deleting the people removes their rules, with a notice.
@@ -2368,9 +2475,8 @@ def test_gd_nice_to_have_in_ui(page):
     assert page.is_visible("#gd-notes")
     assert "Nice to have" in page.text_content("#gd-notes")
     assert "Drew 4 groups." in page.text_content("#gd-status")
-    with page.expect_download() as dl:
-        page.click("#gd-export")
-    assert json.loads(Path(dl.value.path()).read_text())["rules"][0]["soft"] is True
+    dl = _gd_export(page)
+    assert dl["rules"][0]["soft"] is True
     # Untick "nice to have": it is a must again, so the draw fails with an explanation.
     page.uncheck(".gd-rule .gd-rule-soft input")
     assert page.locator(".gd-rule.is-soft").count() == 0
@@ -2601,9 +2707,7 @@ def test_gd_new_rules_survive_export_import_roundtrip(page):
     setup = _gd_setup(people=people, groups=3, rules=rules)
     _gd_import(page, setup)
     assert page.locator(".gd-rule").count() == 6 and page.locator(".gd-rule.is-soft").count() == 5
-    with page.expect_download() as dl:
-        page.click("#gd-export")
-    exported = json.loads(Path(dl.value.path()).read_text())
+    exported = _gd_export(page)
     assert exported["rules"] == rules
     assert [p.get("absent", False) for p in exported["people"]] == [i == 4 for i in range(12)]
     # "together" pairs and size rules can never be nice-to-have: the flag is dropped on import.

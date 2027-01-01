@@ -1094,6 +1094,33 @@ select.form-control:focus-visible { outline: none; }
   .view-panel.is-entering { animation: none; }
 }
 
+/* "Save as" name dialog (save_file.js, browsers without a system one) */
+.save-dialog {
+  width: min(440px, calc(100vw - 32px));
+  margin: auto;
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-hover);
+}
+.save-dialog[open] { animation: save-dialog-in var(--dur-base) var(--ease-standard); }
+.save-dialog::backdrop { background: rgba(10, 15, 30, 0.55); }
+.save-dialog h2 { margin: 0 0 var(--space-4); font-size: 1.25rem; font-weight: 700; }
+.save-dialog label { margin: 0 0 var(--space-1); font-weight: 600; }
+.save-dialog p { margin: var(--space-2) 0 0; font-size: 0.85rem; }
+.save-dialog-name { display: flex; align-items: center; gap: var(--space-2); }
+.save-dialog-name input,
+.save-dialog-name input:focus { flex: 1; min-width: 0; background: var(--bg); color: var(--ink); border-color: var(--border); }
+.save-dialog-name input:focus { border-color: var(--accent); }
+.save-dialog-name span { color: var(--muted); }
+.save-dialog .save-dialog-error { color: var(--danger); }
+.save-dialog-error:empty { display: none; }
+.save-dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
+@keyframes save-dialog-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .save-dialog[open] { animation: none; } }
+
 /* Group Draw */
 :root {
   --danger: #dc2626;
@@ -1143,6 +1170,7 @@ select.form-control:focus-visible { outline: none; }
   font-size: 0.88rem;
   font-weight: 500;
 }
+.gd-restore { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .gd-notice.is-error { background: var(--danger-soft); color: var(--danger); }
 .gd-field-error { color: var(--danger); font-size: 0.85rem; margin: 6px 0 0; min-height: 0; }
 .gd-field-error:empty { display: none; }

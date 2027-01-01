@@ -345,12 +345,16 @@ State shape (in-memory single object):
 
 ## 7. Persistence, export & import
 
-- **Export JSON** — downloads `{ version: 1, attributes, people, groups, rules,
+- **Export JSON** — asks for a file name and folder (`appFE/save_file.js`: the system
+  dialog via `showSaveFilePicker`; browsers without it get an in-page name dialog and a
+  normal download, so the folder follows the browser's settings), then saves `{ version: 1, attributes, people, groups, rules,
   options }` (no results). **Import JSON** — validates schema/version, shows a
   summary ("3 attributes, 42 people, 4 rules"), replaces current setup after
   confirmation; malformed files give a readable error, never a console error.
-- **Optional `localStorage` autosave** of the same object under key
-  `groupDraw.setup.v1`, restored on load; all access wrapped in try/catch; a
+- **Optional autosave** of the same object under key `groupDraw.setup.v1`, per browser
+  tab: `sessionStorage` holds the tab's own setup and is restored on reload, so several
+  tabs can hold different draws. `localStorage` keeps the setup edited last in any tab; a
+  tab without its own starts empty and offers to open it (`#gd-restore`). All access wrapped in try/catch; a
   "Clear saved data" link. The view works identically when storage is unavailable.
   (Contains personal names — hence a one-line privacy note: "Stays in this
   browser. Nothing is uploaded.")
