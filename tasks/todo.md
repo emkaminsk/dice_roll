@@ -1,3 +1,11 @@
+# Plan — Group Draw: save-as export + one setup per browser tab
+
+- [x] Export JSON asks for name and folder (`save_file.js`); in-page name dialog where the browser has no system one
+- [x] Each browser tab keeps its own setup (`sessionStorage`); a new tab offers the last one used
+- [x] Tests, spec, README; checked at 1100px light and 375px dark
+
+---
+
 # Plan — Quick Tools: full-screen cards + name-chip lists
 
 ## Findings (review of current Quick Tools tab)

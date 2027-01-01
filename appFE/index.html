@@ -251,7 +251,9 @@
             <li><div class="gd-stepper-link" data-step="rules"><span class="gd-step-num">3</span><span class="gd-stepper-text">Rules<small id="gd-meta-rules"></small></span></div></li>
             <li><div class="gd-stepper-link" data-step="draw"><span class="gd-step-num">4</span><span class="gd-stepper-text">Draw<small id="gd-meta-draw"></small></span></div></li>
           </ol>
-          <p class="gd-privacy muted">🔒 Stays in this browser. Nothing is uploaded.
+          <p id="gd-restore" class="gd-notice gd-restore" hidden><span id="gd-restore-text"></span>
+            <button type="button" id="gd-restore-open" class="btn btn-outline-secondary btn-sm">Open it</button></p>
+          <p class="gd-privacy muted">🔒 Stays in this browser. Nothing is uploaded. Each browser tab keeps its own setup.
             <button type="button" id="gd-clear-saved" class="btn btn-link gd-inline-link">Clear saved data</button></p>
           <p id="gd-io-notice" class="gd-notice" role="status" hidden></p>
         </section>
@@ -668,6 +670,7 @@
     <script src="theme.js"></script>
     <script src="random.js"></script>
     <script src="page_utils.js"></script>
+    <script src="save_file.js"></script>
     <script src="celebration.js"></script>
     <script src="name_list.js"></script>
     <script src="card_expand.js"></script>

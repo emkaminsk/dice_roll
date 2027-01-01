@@ -6,7 +6,10 @@
   if (!view || !window.GroupDrawSolver) return;
   const Solver = window.GroupDrawSolver;
 
+  // sessionStorage: this browser tab's own setup. localStorage: the setup edited
+  // last in any tab, only offered (never auto-loaded) in a tab that has none.
   const STORAGE_KEY = 'groupDraw.setup.v1';
+  const DEFAULT_FILE = 'group-draw-setup.json';
   const SOFT_LIMIT = 500;
   const HARD_LIMIT = 2000;
   const HISTORY_MAX = 10;
@@ -24,6 +27,7 @@
     loadExample: $('#gd-load-example'), importBtn: $('#gd-import'), importFile: $('#gd-import-file'),
     exportBtn: $('#gd-export'), resetBtn: $('#gd-reset'), clearSaved: $('#gd-clear-saved'),
     ioNotice: $('#gd-io-notice'),
+    restore: $('#gd-restore'), restoreText: $('#gd-restore-text'), restoreBtn: $('#gd-restore-open'),
     attrList: $('#gd-attr-list'), attrForm: $('#gd-attr-form'), attrName: $('#gd-attr-name'),
     attrKind: $('#gd-attr-kind'), attrOptions: $('#gd-attr-options'), attrOptionsField: $('#gd-attr-options-field'),
     attrError: $('#gd-attr-error'),
@@ -62,6 +66,8 @@
   let worker = null;
   let workerBroken = false;
   let saveTimer = null;
+  let fileName = DEFAULT_FILE; // suggested on export: the file last imported/exported here
+  let lastSetup = null; // setup from an earlier tab, on offer in this one
   let pastePlan = null;
   let formScope = 'all'; // scope picked in the add-rule form
   let openScopeRule = null; // keeps a scope picker open while it re-renders
@@ -143,14 +149,23 @@
 
   function scheduleSave() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(setupForExport())); } catch (e) { /* storage unavailable */ }
-    }, 250);
+    saveTimer = setTimeout(save, 250);
   }
 
-  function loadSaved() {
+  function save() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const text = JSON.stringify(setupForExport());
+      const before = sessionStorage.getItem(STORAGE_KEY);
+      sessionStorage.setItem(STORAGE_KEY, text);
+      if (hasContent()) localStorage.setItem(STORAGE_KEY, text);
+      // Emptied here: drop the shared copy too, unless it came from another tab.
+      else if (before !== null && localStorage.getItem(STORAGE_KEY) === before) localStorage.removeItem(STORAGE_KEY);
+    } catch (e) { /* storage unavailable */ }
+  }
+
+  function loadSaved(storageName) {
+    try {
+      const raw = window[storageName].getItem(STORAGE_KEY);
       if (!raw) return null;
       const res = parseSetup(JSON.parse(raw));
       return res.ok ? res.setup : null;
@@ -331,6 +346,7 @@
 
   function replaceSetup(setup) {
     state = setup;
+    offerLast(null);
     renderAll();
     version += 1;
     scheduleSave();
@@ -2365,8 +2381,14 @@ self.onmessage = function (e) {
   // ---- Setup import / export / reset ------------------------------------------
 
   els.exportBtn.addEventListener('click', () => {
-    download('group-draw-setup.json', JSON.stringify(setupForExport(), null, 2), 'application/json');
-    notice(els.ioNotice, 'Setup exported as group-draw-setup.json.');
+    window.SaveFile.save({
+      name: fileName, text: JSON.stringify(setupForExport(), null, 2),
+      mime: 'application/json', ext: '.json', description: 'Group Draw setup', download,
+    }).then((name) => {
+      if (!name) return; // cancelled
+      fileName = name;
+      notice(els.ioNotice, `Setup exported as ${name}.`);
+    }, () => notice(els.ioNotice, 'Couldn’t save the file. Try another name or folder.', 'error'));
   });
   els.importBtn.addEventListener('click', () => els.importFile.click());
   els.importFile.addEventListener('change', () => {
@@ -2383,24 +2405,47 @@ self.onmessage = function (e) {
       const res = parseSetup(data);
       if (!res.ok) { notice(els.ioNotice, `Couldn’t import: ${res.error}`, 'error'); return; }
       const s = res.setup;
-      const summary = `${plural(s.attributes.length, 'attribute')}, ${plural(s.people.length, 'person', 'people')}, ${plural(s.rules.length, 'rule')}`;
+      const summary = setupSummary(s);
       if (!window.confirm(`Replace the current setup with ${summary}?`)) return;
       replaceSetup(s);
+      fileName = file.name;
       notice(els.ioNotice, `Imported ${summary}.`);
     };
     reader.onerror = () => notice(els.ioNotice, 'Couldn’t read that file.', 'error');
     reader.readAsText(file);
   });
 
-  function hasContent() {
-    return state.attributes.length || state.people.length || state.rules.length;
+  function setupSummary(s) {
+    return `${plural(s.attributes.length, 'attribute')}, ${plural(s.people.length, 'person', 'people')}, ${plural(s.rules.length, 'rule')}`;
   }
+
+  function hasContent(s) {
+    const x = s || state;
+    return x.attributes.length || x.people.length || x.rules.length;
+  }
+
+  // Offer the last setup used in this browser; null hides the offer.
+  function offerLast(setup) {
+    lastSetup = setup;
+    els.restore.hidden = !setup;
+    if (setup) els.restoreText.textContent = `Last setup used in this browser: ${setupSummary(setup)}.`;
+  }
+
+  els.restoreBtn.addEventListener('click', () => {
+    if (!lastSetup) return;
+    if (hasContent() && !window.confirm('Replace the current setup with the last one used in this browser?')) return;
+    const summary = setupSummary(lastSetup);
+    replaceSetup(lastSetup);
+    fileName = DEFAULT_FILE;
+    notice(els.ioNotice, `Opened the last setup: ${summary}.`);
+  });
 
   els.loadExample.addEventListener('click', () => {
     if (hasContent() && !window.confirm('Replace the current setup with the example?')) return;
     const res = parseSetup(clone(GROUP_DRAW_EXAMPLE));
     if (!res.ok) return;
     replaceSetup(res.setup);
+    fileName = DEFAULT_FILE;
     notice(els.ioNotice, 'Loaded the example: 30 people, 5 groups, 3 rules.');
   });
 
@@ -2427,12 +2472,17 @@ self.onmessage = function (e) {
     renderHistory();
     notice(els.rulesNotice, '');
     replaceSetup(emptySetup());
+    fileName = DEFAULT_FILE;
     notice(els.ioNotice, 'Everything cleared.');
   });
 
   els.clearSaved.addEventListener('click', () => {
     clearTimeout(saveTimer);
-    try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* storage unavailable */ }
+    try {
+      sessionStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+    } catch (e) { /* storage unavailable */ }
+    offerLast(null);
     notice(els.ioNotice, 'Saved data cleared from this browser. The current setup stays until you reload.');
   });
 
@@ -2443,8 +2493,12 @@ self.onmessage = function (e) {
 
   // ---- Init --------------------------------------------------------------------
 
-  const saved = loadSaved();
+  const saved = loadSaved('sessionStorage');
   if (saved) state = saved;
+  else {
+    const last = loadSaved('localStorage');
+    if (last && hasContent(last)) offerLast(last);
+  }
   syncAttrKind();
   renderAll();
   renderHistory();
