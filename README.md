@@ -26,13 +26,14 @@ tab (linkable as `#group-draw`) and an **Assign Options** view on a third (`#ass
   live) and reveal it on the big screen in presenter mode. Strict
   mode explains impossible setups; "best effort" returns the closest split. Setups can
   be pasted, imported/exported as JSON, and are autosaved in this browser only, separately
-  for each browser tab, so several tabs can hold different draws. Full
+  for each browser tab, so several tabs can hold different draws. A draw can be named, and people and attributes
+  reordered by dragging (or ↑/↓ keys); text-area attributes hold longer descriptions. Full
   behaviour, algorithm and fairness notes: [`.ai/spec-group-draw.md`](.ai/spec-group-draw.md).
 - **🏷️ Assign Options** (third tab) — hand out labels (chores, roles, topics…) to people over
   several rounds: slots per round for each label, labels per person per round, "once per person"
   labels, prefer variety, keep a round and redraw the rest, by-person / by-label views, copy/CSV,
   and a full-screen presenter (all at once or person by person). People can be pasted or imported
-  from a Group Draw export or loaded straight from the Group Draw tab. Group Draw attributes can be reordered by dragging (or ↑/↓ keys). Independent of Group Draw. Spec:
+  from a Group Draw export or loaded straight from the Group Draw tab. Independent of Group Draw. Spec:
   [`.ai/spec-assign-options.md`](.ai/spec-assign-options.md).
 
 All randomness uses the browser's `crypto.getRandomValues()` with rejection sampling

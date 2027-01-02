@@ -245,6 +245,10 @@
               <button type="button" id="gd-reset" class="btn btn-outline-secondary btn-sm">Reset all</button>
             </div>
           </div>
+          <div class="gd-name-field">
+            <label for="gd-name">Name of this draw <span class="muted">(optional)</span></label>
+            <input type="text" id="gd-name" class="form-control" maxlength="80" placeholder="e.g. Summer camp teams" autocomplete="off">
+          </div>
           <ol class="gd-stepper" aria-label="Steps">
             <li><div class="gd-stepper-link" data-step="attrs"><span class="gd-step-num">1</span><span class="gd-stepper-text">Attributes<small id="gd-meta-attrs"></small></span></div></li>
             <li><div class="gd-stepper-link" data-step="people"><span class="gd-step-num">2</span><span class="gd-stepper-text">People<small id="gd-meta-people"></small></span></div></li>
@@ -273,6 +277,7 @@
                 <option value="category">Category (pick from options)</option>
                 <option value="integer">Number (whole)</option>
                 <option value="label">Label (free text, display only)</option>
+                <option value="text">Text area (longer text, e.g. description)</option>
               </select>
             </div>
             <div class="gd-field gd-field-wide" id="gd-attr-options-field">

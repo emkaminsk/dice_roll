@@ -17,16 +17,17 @@
     '#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6',
     '#ec4899', '#14b8a6', '#84cc16', '#f97316', '#06b6d4', '#a855f7',
   ];
-  const KIND_LABEL = { label: 'Label', integer: 'Number', category: 'Category' };
+  const KIND_LABEL = { label: 'Label', integer: 'Number', category: 'Category', text: 'Text area' };
   const RULE_LABEL = { size: 'Size', count: 'Count', sum: 'Sum', apart: 'Apart', together: 'Together', even: 'Even', pin: 'Pin', pair: 'Pair' };
   const SOFTABLE = { count: true, sum: true, apart: true, even: true, pin: true, pair: true };
   const MAX_ROUNDS = 10;
+  const NAME_MAX = 80;
 
   const $ = (sel) => view.querySelector(sel);
   const els = {
     loadExample: $('#gd-load-example'), importBtn: $('#gd-import'), importFile: $('#gd-import-file'),
     exportBtn: $('#gd-export'), resetBtn: $('#gd-reset'), clearSaved: $('#gd-clear-saved'),
-    ioNotice: $('#gd-io-notice'),
+    ioNotice: $('#gd-io-notice'), setupName: $('#gd-name'),
     restore: $('#gd-restore'), restoreText: $('#gd-restore-text'), restoreBtn: $('#gd-restore-open'),
     attrList: $('#gd-attr-list'), attrForm: $('#gd-attr-form'), attrName: $('#gd-attr-name'),
     attrKind: $('#gd-attr-kind'), attrOptions: $('#gd-attr-options'), attrOptionsField: $('#gd-attr-options-field'),
@@ -79,7 +80,7 @@
 
   function emptySetup() {
     return {
-      attributes: [], people: [], groups: { count: 2, label: '', names: [] }, rules: [],
+      name: '', attributes: [], people: [], groups: { count: 2, label: '', names: [] }, rules: [],
       options: { balance: true, bestEffort: false },
     };
   }
@@ -111,6 +112,9 @@
   function namedPeople() { return state.people.filter((p) => p.name.trim() !== ''); }
   // People who take part in the draw: named and not marked absent.
   function activePeople() { return namedPeople().filter((p) => !p.absent); }
+  // Text areas only describe a person; rules never use them.
+  function canRule(attr) { return attr.kind !== 'text'; }
+  function ruleableAttrs() { return state.attributes.filter(canRule); }
   function personById(id) { return state.people.find((p) => p.id === id); }
   function personName(id) { const p = personById(id); return p ? p.name.trim() || '(no name)' : '?'; }
   // Rules that may be marked nice-to-have. Balancing a total is always
@@ -141,10 +145,11 @@
   // ---- Persistence (optional convenience) ---------------------------------
 
   function setupForExport() {
-    return {
-      version: 1, attributes: state.attributes, people: state.people,
+    const name = state.name.trim();
+    return Object.assign({ version: 1 }, name ? { name } : {}, {
+      attributes: state.attributes, people: state.people,
       groups: state.groups, rules: state.rules, options: state.options,
-    };
+    });
   }
 
   function scheduleSave() {
@@ -230,6 +235,7 @@
     return {
       ok: true,
       setup: {
+        name: typeof obj.name === 'string' ? obj.name.trim().slice(0, NAME_MAX) : '',
         attributes, people, groups: { count, label, names }, rules,
         options: { balance: options.balance !== false, bestEffort: !!options.bestEffort },
       },
@@ -243,6 +249,7 @@
       const hit = attr.options.find((o) => sameName(o, String(v)));
       return hit === undefined ? null : hit;
     }
+    if (attr.kind === 'text') return String(v).replace(/\r\n?/g, '\n');
     return String(v);
   }
 
@@ -297,7 +304,7 @@
       return withSoft(Object.assign(rule, { mode: r.mode, people: ids }), r);
     }
     const attr = attributes.find((a) => a.id === r.attrId);
-    if (!attr) return null;
+    if (!attr || !canRule(attr)) return null;
     rule.attrId = attr.id;
     if (r.type === 'sum') return attr.kind === 'integer' ? withSoft(Object.assign(rule, { scope, min: num(r.min), max: num(r.max) }), r) : null;
     if (r.type === 'even') {
@@ -315,7 +322,7 @@
           const a2 = c && attributes.find((a) => a.id === c.attrId);
           const v2 = a2 ? cleanValue(a2, c.value) : null;
           // Drop a rule whose extra condition is invalid (it would silently broaden).
-          if (!a2 || v2 === null || (a2.kind === 'label' && !v2.trim()) || seen[a2.id]) return null;
+          if (!a2 || !canRule(a2) || v2 === null || (a2.kind === 'label' && !v2.trim()) || seen[a2.id]) return null;
           seen[a2.id] = true;
           and.push({ attrId: a2.id, value: v2 });
         }
@@ -354,6 +361,7 @@
   }
 
   function renderAll() {
+    els.setupName.value = state.name;
     renderAttributes();
     renderTable();
     renderGroups();
@@ -383,6 +391,12 @@
     els.outdated.hidden = !stale;
     renderPartial();
   }
+
+  // The name is a caption only: editing it never marks a shown draw as outdated.
+  els.setupName.addEventListener('input', () => {
+    state.name = els.setupName.value;
+    scheduleSave();
+  });
 
   // ---- Step 1: attributes --------------------------------------------------
 
@@ -456,61 +470,79 @@
     return true;
   }
 
-  // Reorder attributes: pointer drag (mouse + touch) or ArrowUp/ArrowDown on the handle.
-  (function initAttrReorder() {
-    const list = els.attrList;
+  // Reorder the children of `list` by their handle: pointer drag (mouse + touch) or
+  // ArrowUp/ArrowDown. `key` is the dataset name of the row id; commit(ids) stores the
+  // new order (false = nothing changed); `scroller` scrolls while dragging.
+  function makeReorderable(list, { handle, key, commit, rerender, scroller }) {
     let drag = null;
-    const rowIds = () => Array.from(list.children).map((r) => r.dataset.attrId);
-    list.addEventListener('pointerdown', (e) => {
-      const h = e.target.closest('.gd-attr-handle');
-      if (!h || (e.button !== undefined && e.button !== 0)) return;
-      const row = h.closest('.gd-attr-row');
-      drag = { row, pointer: e.pointerId };
-      row.classList.add('is-dragging');
-      try { h.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-      e.preventDefault();
-    });
-    list.addEventListener('pointermove', (e) => {
-      if (!drag || e.pointerId !== drag.pointer) return;
-      const rows = Array.from(list.children).filter((r) => r !== drag.row);
-      const next = rows.find((r) => {
+    const rowIds = () => Array.from(list.children).map((r) => r.dataset[key]);
+    const focusHandle = (id, opts) => {
+      const row = Array.from(list.children).find((r) => r.dataset[key] === id);
+      if (row) row.querySelector(handle).focus(opts);
+    };
+    const place = (y) => {
+      const next = Array.from(list.children).find((r) => {
+        if (r === drag.row) return false;
         const b = r.getBoundingClientRect();
-        return e.clientY < b.top + b.height / 2;
+        return y < b.top + b.height / 2;
       });
       if (next) { if (drag.row.nextSibling !== next) list.insertBefore(drag.row, next); }
       else if (list.lastChild !== drag.row) list.appendChild(drag.row);
+    };
+    // Near the top/bottom edge of the scroller, keep scrolling while the pointer rests there.
+    const autoScroll = () => {
+      if (!drag) return;
+      const b = scroller.getBoundingClientRect();
+      const before = scroller.scrollTop;
+      if (drag.y < b.top + 56) scroller.scrollTop -= 8;
+      else if (drag.y > b.bottom - 28) scroller.scrollTop += 8;
+      if (scroller.scrollTop !== before) place(drag.y);
+      requestAnimationFrame(autoScroll);
+    };
+    list.addEventListener('pointerdown', (e) => {
+      const h = e.target.closest(handle);
+      if (!h || drag || e.button !== 0) return;
+      const row = h.closest(`[data-${key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}]`);
+      drag = { row, pointer: e.pointerId, y: e.clientY };
+      row.classList.add('is-dragging');
+      // Captured by the list, not the handle: moving the row would drop the capture.
+      try { list.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      e.preventDefault();
+      if (scroller) requestAnimationFrame(autoScroll);
     });
-    const end = (e) => {
+    list.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.pointer) return;
+      drag.y = e.clientY;
+      place(drag.y);
+    });
+    list.addEventListener('pointerup', (e) => {
       if (!drag || e.pointerId !== drag.pointer) return;
       const { row } = drag;
       drag = null;
       row.classList.remove('is-dragging');
-      if (!commitAttrOrder(rowIds())) return;
-      const h = list.querySelector(`[data-attr-id="${CSS.escape(row.dataset.attrId)}"] .gd-attr-handle`);
-      if (h) h.focus({ preventScroll: true });
-    };
-    list.addEventListener('pointerup', end);
+      if (commit(rowIds())) focusHandle(row.dataset[key], { preventScroll: true });
+    });
     list.addEventListener('pointercancel', (e) => {
-      if (!drag) return;
+      if (!drag || e.pointerId !== drag.pointer) return;
       drag = null;
-      renderAttributes();
+      rerender();
     });
     list.addEventListener('keydown', (e) => {
-      const h = e.target.closest('.gd-attr-handle');
-      if (!h || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      const h = e.target.closest(handle);
+      if (!h || drag || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
       e.preventDefault();
-      const id = h.closest('.gd-attr-row').dataset.attrId;
-      const ids = state.attributes.map((a) => a.id);
-      const i = ids.indexOf(id);
-      const j = i + (e.key === 'ArrowUp' ? -1 : 1);
-      if (j < 0 || j >= ids.length) return;
-      ids.splice(j, 0, ids.splice(i, 1)[0]);
-      commitAttrOrder(ids);
-      renderAttributes();
-      const nh = list.querySelector(`[data-attr-id="${CSS.escape(id)}"] .gd-attr-handle`);
-      if (nh) nh.focus();
+      const row = Array.from(list.children).find((r) => r.contains(h));
+      const up = e.key === 'ArrowUp';
+      const other = up ? row.previousElementSibling : row.nextElementSibling;
+      if (!other) return;
+      list.insertBefore(row, up ? other : other.nextSibling);
+      if (commit(rowIds())) focusHandle(row.dataset[key]);
     });
-  })();
+  }
+
+  makeReorderable(els.attrList, {
+    handle: '.gd-attr-handle', key: 'attrId', commit: commitAttrOrder, rerender: renderAttributes,
+  });
 
   function optionChips(attr, err) {
     const wrap = el('div', { class: 'gd-chips' });
@@ -631,7 +663,13 @@
 
   function personRow(p, i) {
     const tr = el('tr', { class: p.absent ? 'is-absent' : '', dataset: { personId: p.id } });
-    tr.appendChild(el('td', { class: 'gd-col-num', text: String(i + 1) }));
+    tr.appendChild(el('td', { class: 'gd-col-num' }, [
+      el('button', {
+        type: 'button', class: 'gd-person-handle', title: 'Drag to reorder (or use ↑ ↓ keys)',
+        'aria-label': `Reorder ${p.name.trim() || 'person'}, row ${i + 1}: drag, or press arrow up or down`, text: '⠿',
+      }),
+      el('span', { text: String(i + 1) }),
+    ]));
     tr.appendChild(el('td', { class: 'gd-col-here' }, [el('input', {
       type: 'checkbox', class: 'gd-here', checked: !p.absent,
       'aria-label': `${p.name.trim() || `Row ${i + 1}`} is here`, dataset: { field: 'present' },
@@ -646,6 +684,14 @@
       if (a.kind === 'category') {
         input = el('select', { class: 'form-control form-control-sm gd-cell', 'aria-label': `${a.name}, row ${i + 1}`, dataset: { field: a.id } },
           [el('option', { value: '', text: '—' })].concat(a.options.map((o) => el('option', { value: o, text: o, selected: v === o }))));
+      } else if (a.kind === 'text') {
+        // A one-line textarea, so line breaks survive inline editing.
+        input = el('textarea', {
+          class: 'form-control form-control-sm gd-cell gd-cell-text', rows: '1', autocomplete: 'off',
+          title: 'Type here, or click (F2) for a larger editor',
+          'aria-label': `${a.name}, row ${i + 1}`, dataset: { field: a.id },
+        });
+        input.value = isEmptyValue(v) ? '' : v;
       } else {
         input = el('input', {
           type: 'text', class: 'form-control form-control-sm gd-cell', value: isEmptyValue(v) ? '' : String(v),
@@ -727,6 +773,11 @@
       els.addPerson.click();
       return;
     }
+    if (e.key === 'F2' && c.tagName === 'TEXTAREA') {
+      e.preventDefault();
+      openTextDialog(c);
+      return;
+    }
     if (e.key === ' ' && c.tagName === 'SELECT' && typeof c.showPicker === 'function') {
       e.preventDefault();
       try { c.showPicker(); } catch (err) { /* not allowed right now: ignore */ }
@@ -734,11 +785,12 @@
     }
     const dr = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
     if (!dr) return;
-    if (c.type === 'text' && dr[1]) {
+    const isText = (x) => x.type === 'text' || x.type === 'textarea';
+    if (isText(c) && dr[1]) {
       const atEdge = dr[1] < 0 ? c.selectionStart === 0 : c.selectionEnd === c.value.length;
       if (!atEdge) return; // let the caret move inside the text first
     }
-    const cells = (tr) => Array.from(tr.querySelectorAll('input[data-field], select[data-field]'));
+    const cells = (tr) => Array.from(tr.querySelectorAll('input[data-field], select[data-field], textarea[data-field]'));
     const tr = c.closest('tr');
     const col = cells(tr).indexOf(c);
     let target = null;
@@ -751,14 +803,65 @@
     e.preventDefault();
     if (!target) return;
     target.focus();
-    if (target.type === 'text') target.select();
+    if (isText(target)) target.select();
   });
   els.table.addEventListener('click', (e) => {
+    if (e.target.matches('textarea[data-field]')) { openTextDialog(e.target); return; }
     const btn = e.target.closest('.gd-person-delete');
     if (!btn) return;
     const id = btn.closest('tr').dataset.personId;
     state.people = state.people.filter((p) => p.id !== id);
     changed({ table: true, rules: prunePersonRules() });
+  });
+
+  // Larger editor for a text-area cell. Saving goes through the cell's own input event.
+  function openTextDialog(cell) {
+    const dialog = el('dialog', { class: 'save-dialog gd-text-dialog', 'aria-labelledby': 'gd-text-title' });
+    if (typeof dialog.showModal !== 'function') return; // old browser: edit in the cell
+    const person = personById(cell.closest('tr').dataset.personId);
+    const text = el('textarea', { class: 'form-control', rows: '9', 'aria-labelledby': 'gd-text-title', 'aria-describedby': 'gd-text-help' });
+    text.value = cell.value;
+    const cancel = el('button', { type: 'button', class: 'btn btn-outline-secondary', text: 'Cancel' });
+    const form = el('form', { method: 'dialog' }, [
+      el('h2', { id: 'gd-text-title' }, [
+        attrById(cell.dataset.field).name, el('small', { text: person.name.trim() || '(no name)' }),
+      ]),
+      text,
+      el('p', { id: 'gd-text-help', class: 'muted', text: 'Ctrl + Enter saves, Esc cancels.' }),
+      el('div', { class: 'save-dialog-actions' }, [cancel, el('button', { type: 'submit', class: 'btn btn-primary', text: 'Save' })]),
+    ]);
+    form.addEventListener('submit', () => {
+      if (text.value === cell.value) return;
+      cell.value = text.value;
+      cell.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    text.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
+    });
+    cancel.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.appendChild(form);
+    view.appendChild(dialog);
+    dialog.showModal(); // focus returns to the cell on close
+    text.focus();
+    text.setSelectionRange(text.value.length, text.value.length);
+  }
+
+  // The order is only for reading the list — the draw shuffles everyone — so a
+  // shown result stays current.
+  function commitPeopleOrder(ids) {
+    const byId = new Map(state.people.map((p) => [p.id, p]));
+    const sorted = ids.map((id) => byId.get(id)).filter(Boolean);
+    if (sorted.length !== state.people.length || sorted.every((p, i) => p === state.people[i])) return false;
+    state.people = sorted;
+    scheduleSave();
+    renderTable();
+    renderValueField(); // person pickers list people in this order
+    return true;
+  }
+
+  makeReorderable(els.table.tBodies[0], {
+    handle: '.gd-person-handle', key: 'personId', commit: commitPeopleOrder, rerender: renderTable, scroller: els.tableWrap,
   });
 
   // Person rules (pin / pair) go when the people they name are deleted.
@@ -1073,7 +1176,7 @@
   function ruleAttrs(type) {
     if (type === 'sum') return state.attributes.filter((a) => a.kind === 'integer');
     if (type === 'size' || type === 'pin' || type === 'pair') return [];
-    return state.attributes;
+    return ruleableAttrs();
   }
 
   function scopeSummary(scope) {
@@ -1241,7 +1344,7 @@
     if (missing) {
       els.ruleHelp.textContent = type === 'sum' ? 'Add a number attribute first.'
         : personRule ? `Add ${needPeople === 1 ? 'a person' : 'at least two people'} first (step 2).`
-          : 'Add an attribute first.';
+          : state.attributes.length ? 'Text areas can’t be used in rules — add a category, number or label first.' : 'Add an attribute first.';
     } else if (noLabels) {
       els.ruleHelp.textContent = `No ${a.name} values yet — add people first.`;
     } else if (a && a.kind === 'label' && type !== 'sum') {
@@ -1263,8 +1366,8 @@
   function fillAndRow(r) {
     const prevAttr = r.attr.value;
     r.attr.innerHTML = '';
-    state.attributes.forEach((a) => r.attr.appendChild(el('option', { value: a.id, text: `${a.name} (${KIND_LABEL[a.kind].toLowerCase()})` })));
-    if (state.attributes.some((a) => a.id === prevAttr)) r.attr.value = prevAttr;
+    ruleableAttrs().forEach((a) => r.attr.appendChild(el('option', { value: a.id, text: `${a.name} (${KIND_LABEL[a.kind].toLowerCase()})` })));
+    if (ruleableAttrs().some((a) => a.id === prevAttr)) r.attr.value = prevAttr;
     const a = attrById(r.attr.value);
     const isNum = !!a && a.kind === 'integer';
     const prev = r.val.value;
@@ -1283,7 +1386,7 @@
     andRows().forEach((r) => {
       fillAndRow(r);
       if (used[r.attr.value]) {
-        const free = state.attributes.find((a) => !used[a.id]);
+        const free = ruleableAttrs().find((a) => !used[a.id]);
         if (!free) { r.row.remove(); return; }
         r.attr.value = free.id;
         fillAndRow(r);
@@ -1298,8 +1401,9 @@
       Array.from(r.attr.options).forEach((opt) => { opt.disabled = !!taken[opt.value]; });
     });
     const total = andRows().length + 1;
-    els.ruleAndAdd.disabled = state.attributes.length < 2 || total >= MAX_CONDITIONS || total >= state.attributes.length;
-    els.ruleAndAdd.title = state.attributes.length < 2 ? 'Add a second attribute to combine conditions' : '';
+    const usableCount = ruleableAttrs().length;
+    els.ruleAndAdd.disabled = usableCount < 2 || total >= MAX_CONDITIONS || total >= usableCount;
+    els.ruleAndAdd.title = usableCount < 2 ? 'Add a second attribute to combine conditions' : '';
   }
 
   function addAndRow() {
@@ -1315,7 +1419,7 @@
     attr.addEventListener('change', () => { fillAndRow({ attr, val, num }); refreshAndRows(); });
     del.addEventListener('click', () => { row.remove(); refreshAndRows(); });
     els.ruleAndRows.appendChild(row);
-    const free = state.attributes.find((a) => !used[a.id]);
+    const free = ruleableAttrs().find((a) => !used[a.id]);
     fillAndRow({ attr, val, num });
     if (free) { attr.value = free.id; fillAndRow({ attr, val, num }); }
     refreshAndRows();
@@ -1857,7 +1961,8 @@ self.onmessage = function (e) {
     els.results.innerHTML = '';
     const showAll = els.showAttrs.checked;
     const labels = entry.attrs.filter((a) => a.kind === 'label');
-    const others = entry.attrs.filter((a) => a.kind !== 'label');
+    const texts = entry.attrs.filter((a) => a.kind === 'text');
+    const others = entry.attrs.filter((a) => a.kind !== 'label' && a.kind !== 'text');
     const G = entry.groups.length;
     const cardStep = Math.min(140, 1100 / Math.max(1, G));
     const frozen = new Set(entry.kept || []);
@@ -1885,6 +1990,9 @@ self.onmessage = function (e) {
           const chips = others.filter((a) => !isEmptyValue(p.values[a.id]))
             .map((a) => el('span', { class: 'gd-attr-chip', title: a.name, text: `${a.name}: ${p.values[a.id]}` }));
           if (chips.length) li.appendChild(el('span', { class: 'gd-member-chips' }, chips));
+          texts.filter((a) => !isEmptyValue(p.values[a.id])).forEach((a) => {
+            li.appendChild(el('span', { class: 'gd-member-text', title: `${a.name}: ${p.values[a.id]}`, text: p.values[a.id] }));
+          });
         }
         if (!reduce && !frozen.has(g)) {
           li.style.animationDelay = Math.round(g * cardStep + 180 + mi * memberStep) + 'ms';
@@ -2176,7 +2284,8 @@ self.onmessage = function (e) {
     if (!shown || present) return;
     const entry = shown;
     const total = entry.groups.reduce((s, g) => s + g.members.length, 0);
-    const title = el('h2', { class: 'gd-present-title', text: entry.series ? `Round ${entry.round + 1} of ${entry.series.length}` : 'The draw' });
+    const roundText = entry.series ? `Round ${entry.round + 1} of ${entry.series.length}` : '';
+    const title = el('h2', { class: 'gd-present-title', text: [state.name.trim(), roundText].filter(Boolean).join(' · ') || 'The draw' });
     const mode = el('select', { class: 'form-control form-control-sm gd-present-mode', 'aria-label': 'Reveal' }, [
       el('option', { value: 'name', text: 'Name by name' }),
       el('option', { value: 'group', text: 'Group by group' }),
@@ -2382,7 +2491,8 @@ self.onmessage = function (e) {
 
   els.exportBtn.addEventListener('click', () => {
     window.SaveFile.save({
-      name: fileName, text: JSON.stringify(setupForExport(), null, 2),
+      // Named draw, no file yet: suggest its name (SaveFile cleans it up).
+      name: fileName === DEFAULT_FILE && state.name.trim() ? state.name.trim() : fileName, text: JSON.stringify(setupForExport(), null, 2),
       mime: 'application/json', ext: '.json', description: 'Group Draw setup', download,
     }).then((name) => {
       if (!name) return; // cancelled
@@ -2416,12 +2526,12 @@ self.onmessage = function (e) {
   });
 
   function setupSummary(s) {
-    return `${plural(s.attributes.length, 'attribute')}, ${plural(s.people.length, 'person', 'people')}, ${plural(s.rules.length, 'rule')}`;
+    return `${s.name.trim() ? `“${s.name.trim()}” — ` : ''}${plural(s.attributes.length, 'attribute')}, ${plural(s.people.length, 'person', 'people')}, ${plural(s.rules.length, 'rule')}`;
   }
 
   function hasContent(s) {
     const x = s || state;
-    return x.attributes.length || x.people.length || x.rules.length;
+    return x.name.trim() || x.attributes.length || x.people.length || x.rules.length;
   }
 
   // Offer the last setup used in this browser; null hides the offer.
@@ -2450,7 +2560,7 @@ self.onmessage = function (e) {
   });
 
   els.resetBtn.addEventListener('click', () => {
-    if (!window.confirm('Reset Group Draw? This clears attributes, people, rules and results.')) return;
+    if (!window.confirm('Reset Group Draw? This clears the name, attributes, people, rules and results.')) return;
     if (running) { stopWorker(); running.resolve({ status: 'cancelled' }); }
     closePresenter();
     history = [];
