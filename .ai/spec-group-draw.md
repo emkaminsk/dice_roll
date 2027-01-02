@@ -45,6 +45,10 @@ view switcher (Bootstrap 4 `nav-pills`/tabs, no framework):
 
 ## 4. User flow
 
+**Name of the draw** (`#gd-name`, top card): optional caption, max 80 characters. Shown as the
+presenter title and suggested as the export file name until a file was imported or exported.
+Editing it never marks a result as outdated.
+
 The Group Draw view is a 4-step flow shown as a stepper (steps 1–2 = *Setup*,
 3–4 = *Draw*). Steps 3–4 can be repeated any number of times for one setup;
 changing the setup (steps 1–2) invalidates old rules/results as described in §4.5.
@@ -56,7 +60,7 @@ User adds any number of attributes. Each has:
 | Field | Notes |
 |---|---|
 | Name | required, unique (case-insensitive), e.g. `surname`, `team`, `type` |
-| Kind | `label` · `integer` · `category` |
+| Kind | `label` · `integer` · `category` · `text` |
 | Options | only for `category`: ordered list of allowed values (≥ 1, unique, e.g. consultant, developer, manager) |
 
 Kinds:
@@ -65,6 +69,8 @@ Kinds:
 - **integer** — whole number (negative allowed). Usable in count rules (treated as
   a category by value), spread rules, and optional sum rules (§4.3).
 - **category** — value must be one of the options. Usable in count and spread rules.
+- **text** ("Text area") — longer free text such as a description, line breaks kept. Never usable in
+  rules (an imported rule on one is refused). Shown in results only with "Show attributes".
 
 Rules: ≥ 1 attribute required to proceed? **No** — zero attributes is allowed
 (then it behaves as a plain team splitter and only group-size rules exist). Deleting
@@ -81,6 +87,10 @@ defined attribute. Entry methods (all three):
    (text, number, dropdown for category). Add/delete row, inline validation
    (red cell + message), duplicate names get a warning (allowed, internally each
    person has a stable `id`).
+   A text-area cell is typed in like any other (Shift+Enter = line break); clicking it, or F2,
+   opens a dialog with a larger editor (Save / Ctrl+Enter, Cancel / Esc).
+   Rows are reordered with the ⠿ handle: drag, or ↑/↓ keys. The order is saved and exported but
+   has no effect on the draw, so a shown result stays current.
 2. **Paste from spreadsheet/CSV** — textarea accepting tab- or comma-/semicolon-
    separated rows; first line may be a header. Columns map to `name` + attributes by
    header name, otherwise by position (a mapping preview is shown before
@@ -330,7 +340,8 @@ State shape (in-memory single object):
 
 ```js
 {
-  attributes: [{ id, name, kind: 'label'|'integer'|'category', options?: string[] }],
+  name:       string /* optional caption; left out of the file when empty */,
+  attributes: [{ id, name, kind: 'label'|'integer'|'category'|'text', options?: string[] }],
   people:     [{ id, name, absent?: true, values: { [attrId]: string|number|null } }],
   groups:     { count, names: string[], label?: string /* group name word */ },
   rules:      [{ id, type: 'size'|'count'|'sum'|'apart'|'together'|'even'|'pin'|'pair',
@@ -347,7 +358,7 @@ State shape (in-memory single object):
 
 - **Export JSON** — asks for a file name and folder (`appFE/save_file.js`: the system
   dialog via `showSaveFilePicker`; browsers without it get an in-page name dialog and a
-  normal download, so the folder follows the browser's settings), then saves `{ version: 1, attributes, people, groups, rules,
+  normal download, so the folder follows the browser's settings), then saves `{ version: 1, name?, attributes, people, groups, rules,
   options }` (no results). **Import JSON** — validates schema/version, shows a
   summary ("3 attributes, 42 people, 4 rules"), replaces current setup after
   confirmation; malformed files give a readable error, never a console error.

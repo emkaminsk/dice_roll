@@ -1,3 +1,12 @@
+# Plan — Group Draw: draw name, people order, text areas
+
+- [x] Optional name for the whole draw in the top card; in export/import/autosave, not required on import
+- [x] Reorder people by handle (drag or ↑/↓), sharing one helper with attribute reordering
+- [x] "Text area" attribute: edited in the cell or in a dialog opened by click / F2; kept out of rules
+- [x] Tests, spec, README, ROADMAP; checked at 1100px light and 375px dark
+
+---
+
 # Plan — Group Draw: save-as export + one setup per browser tab
 
 - [x] Export JSON asks for name and folder (`save_file.js`); in-page name dialog where the browser has no system one

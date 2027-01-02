@@ -2734,6 +2734,151 @@ def test_gd_attributes_reorder_drag_and_keyboard(page):
     assert heads()[3:6] == ["a", "c", "b"]
 
 
+def _gd_add_attr(page, name, kind):
+    page.fill("#gd-attr-name", name)
+    page.select_option("#gd-attr-kind", kind)
+    page.click("#gd-attr-add")
+
+
+def test_gd_draw_name_is_optional_and_survives_export_import(page):
+    """The draw name is exported when set, restored on import/reload, and files without it still import."""
+    _gd_open(page)
+    _gd_import(page, _gd_setup(n=4, groups=2))  # no "name" in the file
+    assert page.input_value("#gd-name") == ""
+    _gd_draw(page)
+    page.fill("#gd-name", "  Summer camp ")
+    assert page.is_hidden("#gd-outdated")  # a caption: results stay current
+    data = _gd_export(page)
+    assert data["name"] == "Summer camp"
+
+    page.click("#gd-present")
+    assert page.text_content(".gd-present-title") == "Summer camp"
+    page.keyboard.press("Escape")
+
+    page.wait_for_function("() => (sessionStorage.getItem('groupDraw.setup.v1') || '').includes('Summer camp')")
+    page.reload()
+    assert page.input_value("#gd-name") == "Summer camp"
+    page.click("#gd-reset")
+    assert page.input_value("#gd-name") == ""
+    assert "name" not in _gd_export(page, "group-draw-setup")
+    page.fill("#gd-name", "Camp 2")
+    page.click("#gd-export")
+    assert page.input_value("#save-dialog-name") == "Camp 2"  # no file yet: named after the draw
+    page.keyboard.press("Escape")
+    _gd_import(page, data)
+    assert page.input_value("#gd-name") == "Summer camp"
+    assert "Summer camp" in page.text_content("#gd-io-notice")
+    _gd_import(page, {**_gd_setup(n=2), "name": 42})  # unusable name: ignored, not an error
+    assert page.input_value("#gd-name") == ""
+
+
+def test_gd_people_reorder_drag_and_keyboard(page):
+    """People can be reordered by handle; the order is exported and a shown draw stays current."""
+    page.emulate_media(reduced_motion="reduce")
+    _gd_open(page)
+    _gd_import(page, _gd_setup(n=4, groups=2))
+    _gd_draw(page)
+    handle = lambda i: page.locator(".gd-person-handle").nth(i)
+    names = lambda: page.eval_on_selector_all("#gd-people-table [data-field='name']", "e => e.map(x => x.value.slice(-1)).join('')")
+    handle(3).drag_to(handle(0), target_position={"x": 5, "y": 1})
+    assert names() == "3012"
+    handle(0).focus()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")  # focus follows the moved row
+    assert names() == "0132"
+    handle(0).focus()
+    page.keyboard.press("ArrowUp")  # already first
+    assert names() == "0132"
+    assert page.locator(".gd-col-num span").all_text_contents() == ["1", "2", "3", "4"]
+    assert page.is_hidden("#gd-outdated")
+    people = _gd_export(page)["people"]
+    assert [p["id"] for p in people] == ["p0", "p1", "p3", "p2"]
+    assert people[2]["values"] == _gd_people(4)[3]["values"] | {"a-sur": None}
+
+
+def test_gd_people_drag_scrolls_a_long_list(page):
+    """Holding a dragged row at the edge of a long table scrolls it, so any position is reachable."""
+    _gd_open(page)
+    _gd_import(page, _gd_setup(n=40))
+    page.locator("#gd-table-wrap").scroll_into_view_if_needed()
+    start = page.locator(".gd-person-handle").nth(0).bounding_box()
+    wrap = page.locator("#gd-table-wrap").bounding_box()
+    page.mouse.move(start["x"] + 5, start["y"] + 5)
+    page.mouse.down()
+    page.mouse.move(start["x"] + 5, wrap["y"] + wrap["height"] - 8, steps=4)
+    page.wait_for_function("() => { const w = document.querySelector('#gd-table-wrap'); return w.scrollTop + w.clientHeight >= w.scrollHeight - 2; }")
+    page.mouse.up()
+    ids = page.eval_on_selector_all("#gd-people-table tbody tr", "r => r.map(x => x.dataset.personId)")
+    assert ids.index("p0") >= 37 and len(set(ids)) == 40
+    assert page.evaluate("document.querySelector('#gd-table-wrap').scrollTop") > 500  # view stays put
+
+
+def test_gd_text_area_attribute_inline_and_dialog(page):
+    """A text area is typed in the cell like any field, or in a dialog opened by clicking it."""
+    page.emulate_media(reduced_motion="reduce")
+    _gd_open(page)
+    _gd_add_attr(page, "description", "text")
+    page.click("#gd-add-person")
+    page.keyboard.type("Ann")
+    page.keyboard.press("ArrowRight")
+    page.keyboard.type("short note")  # inline, no dialog
+    assert page.locator(".gd-text-dialog").count() == 0
+    cell = page.locator("#gd-people-table textarea")
+    assert cell.input_value() == "short note"
+
+    cell.click()
+    box = page.locator(".gd-text-dialog textarea")
+    assert box.input_value() == "short note"
+    assert "Ann" in page.text_content(".gd-text-dialog h2")
+    text = "First paragraph, with \"quotes\".\n\nSecond paragraph."
+    box.fill("discarded")
+    page.keyboard.press("Escape")
+    gone = lambda: page.locator(".gd-text-dialog").wait_for(state="detached")  # "close" fires a tick later
+    gone()
+    assert cell.input_value() == "short note"
+    cell.click()
+    box.fill(text)
+    page.click(".gd-text-dialog [type=submit]")
+    gone()
+    assert cell.input_value() == text
+    assert page.evaluate("document.activeElement.tagName") == "TEXTAREA"  # back in the cell
+
+    # Editing in the cell keeps the line breaks; F2 + Ctrl+Enter is the keyboard way in and out.
+    page.keyboard.press("End")
+    page.keyboard.press("F2")
+    page.keyboard.type(" Third.")
+    page.keyboard.press("Control+Enter")
+    gone()
+    assert cell.input_value() == text + " Third."
+
+    data = _gd_export(page)
+    attr = data["attributes"][0]
+    assert attr["kind"] == "text" and data["people"][0]["values"][attr["id"]] == text + " Third."
+    page.click("#gd-reset")
+    _gd_import(page, data)
+    assert cell.input_value() == text + " Third."
+
+    _gd_draw(page)
+    assert page.locator(".gd-member-text").count() == 0
+    page.check("#gd-show-attrs")
+    assert page.text_content(".gd-member-text") == text + " Third."
+
+
+def test_gd_text_area_attributes_are_not_offered_in_rules(page):
+    """Rules ignore text areas: not in the pickers, and a file with such a rule is refused."""
+    _gd_open(page)
+    _gd_add_attr(page, "description", "text")
+    assert page.is_disabled("#gd-rule-add") and page.is_disabled("#gd-rule-and-add")
+    _gd_add_attr(page, "team", "integer")
+    assert page.locator("#gd-rule-attr option").all_text_contents() == ["team (number)"]
+    assert page.is_disabled("#gd-rule-and-add")
+    setup = _gd_setup(n=4, rules=[{"id": "r", "type": "apart", "scope": "all", "attrId": "a-sur", "k": 1}])
+    setup["attributes"][0]["kind"] = "text"
+    page.set_input_files("#gd-import-file", files=[{
+        "name": "s.json", "mimeType": "application/json", "buffer": json.dumps(setup).encode()}])
+    page.wait_for_function("() => document.querySelector('#gd-io-notice').classList.contains('is-error')")
+
+
 # --- Full-screen cards ----------------------------------------------------
 
 QUICK_TOOLS = [
